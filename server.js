@@ -120,6 +120,7 @@ app.use(session({
     store: new PostgresSessionStore(pool),
     resave: false,
     saveUninitialized: false,
+    proxy: production,   // HTTPS는 Cloudflare·Koyeb 앞단에서 끝남 → X-Forwarded-Proto로 판단해야 Secure 쿠키가 나감
     cookie: { ...cookieOptions, maxAge: SESSION_MS }
 }));
 app.use(passport.initialize());
@@ -156,10 +157,13 @@ app.post('/logout', ensureAuthenticated, requireCsrf, (req, res, next) => {
 });
 
 // 4. 속도 제한 및 교차 출처
+// 로그인 사용자는 계정 단위, 아니면 접속 IP 단위. Cloudflare를 거치면 req.ip가 프록시 주소라
+// 모든 방문자가 한 칸을 나눠 쓰게 되므로 Cloudflare가 넣어 주는 실제 접속 IP를 우선 쓴다
+const clientKey = (req) => req.user?.id || req.get('cf-connecting-ip') || req.ip;
 const apiLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: 240,
-    keyGenerator: (req) => req.user?.id || req.ip,
+    keyGenerator: clientKey,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { error: '시스템 과부하 방지를 위해 요청이 제한되었습니다. 잠시 후 다시 시도해주세요.' }
@@ -169,7 +173,7 @@ const apiLimiter = rateLimit({
 const strictAiLimiter = rateLimit({
     windowMs: 1 * 60 * 1000,
     max: 12, // 원클릭 파이프라인(장면별 이미지+영상 연속 호출) 대응
-    keyGenerator: (req) => req.user ? req.user.id : req.ip,
+    keyGenerator: clientKey,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { error: '비정상적인 다중 요청(연타)이 잦습니다. 서버 보호를 위해 1분 뒤에 다시 시도해주세요.' }
@@ -180,14 +184,14 @@ const strictAiLimiter = rateLimit({
 const textAiLimiter = rateLimit({
     windowMs: 1 * 60 * 1000,
     max: 15,
-    keyGenerator: (req) => req.user ? req.user.id : req.ip,
+    keyGenerator: clientKey,
     message: { error: '요청이 너무 많습니다. 1분 후 다시 시도해 주세요.' }
 });
 
 const generalApiLimiter = rateLimit({
     windowMs: 1 * 60 * 1000,
     max: 10,
-    keyGenerator: (req) => req.user ? req.user.id : req.ip,
+    keyGenerator: clientKey,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { error: '단기간에 너무 많은 조회 요청이 발생했습니다. 잠시 대기해주세요.' }
@@ -197,7 +201,7 @@ const generalApiLimiter = rateLimit({
 const dbApiLimiter = rateLimit({
     windowMs: 1 * 60 * 1000,
     max: 20,
-    keyGenerator: (req) => req.user ? req.user.id : req.ip,
+    keyGenerator: clientKey,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
     message: { error: '데이터 저장 및 삭제 클릭이 너무 잦습니다. 연타를 멈추고 기다려주세요.' }
@@ -640,6 +644,8 @@ app.post('/api/image-to-prompt', ensureAuthenticated, textAiLimiter, generationQ
     }
 });
 
+const ENGINEER_SCOPE = '\n\n[Service scope - highest priority] This service only writes image/video generation prompts and video production planning: concept briefs, storyboards, shot lists, BGM/SFX suggestions, narration scripts and subtitles, titles/descriptions/tags. '
+    + 'If the user message asks for something clearly unrelated to producing images or videos (for example writing code, homework or essays, general questions, chatting, translating unrelated documents), do not do it and reply with exactly: OUT_OF_SCOPE';
 app.post('/api/engineer', ensureAuthenticated, textAiLimiter, generationQuota, async (req, res, next) => {
     try {
         const { intent, systemPrompt } = req.body;
@@ -652,6 +658,14 @@ app.post('/api/engineer', ensureAuthenticated, textAiLimiter, generationQuota, a
         if (intent.length > 5000) {
             return res.status(400).json({ error: 'Payload too large' });
         }
+
+        // 🔒 시스템 프롬프트는 브라우저가 만들어 보냄. 관리자 계정은 지금처럼 그대로 쓰고,
+        //    그 밖의 계정은 길이를 제한하고 '이 서비스 용도'만 하도록 서버가 범위 규칙을 덧붙인다
+        //    (내 Groq 키가 아무 용도의 AI로 쓰이지 않게)
+        const owner = isGoogleOwner(req);
+        if (typeof systemPrompt !== 'string' || !systemPrompt.trim()) return res.status(400).json({ error: '잘못된 요청입니다.' });
+        if (!owner && systemPrompt.length > 16000) return res.status(400).json({ error: 'Payload too large' });
+        const scopedSystemPrompt = owner ? systemPrompt : systemPrompt + ENGINEER_SCOPE;
 
         const cleanIntent = intent.trim();
         console.log(`[AI_REQUEST] Input: ${cleanIntent.substring(0, 50)}...`);
@@ -690,7 +704,7 @@ app.post('/api/engineer', ensureAuthenticated, textAiLimiter, generationQuota, a
 
                 const requestBody = {
                     messages: [
-                        { role: 'system', content: systemPrompt },
+                        { role: 'system', content: scopedSystemPrompt },
                         { role: 'user', content: cleanIntent }
                     ]
                 };
@@ -767,6 +781,10 @@ app.post('/api/engineer', ensureAuthenticated, textAiLimiter, generationQuota, a
             const parsed = JSON.parse(extractionTarget);
             extractionTarget = parsed.choices?.[0]?.message?.content || parsed.content || parsed.message?.content || JSON.stringify(parsed);
         } catch (e) { }
+        if (/^\s*OUT_OF_SCOPE\s*\.?\s*$/.test(extractionTarget)) {
+            console.warn('[AI_OUT_OF_SCOPE] blocked an unrelated request');
+            return res.status(422).json({ error: '이 도구는 이미지·영상 제작용 프롬프트와 기획만 만들어요.' });
+        }
 
         // 1. 비표준 인덱스 캡션 제거 (Index 1:, Line 2. 등을 순수 숫자로)
         extractionTarget = extractionTarget.replace(/^(Index|Line|번호|순번|Subtitle|Step)\s*(\d+)[:.]?\s*/gim, '$2');
@@ -991,7 +1009,7 @@ app.post('/api/generate-image', ensureAuthenticated, strictAiLimiter, generation
 const videoStatusLimiter = rateLimit({
     windowMs: 1 * 60 * 1000,
     max: 30,
-    keyGenerator: (req) => req.user ? req.user.id : req.ip,
+    keyGenerator: clientKey,
     message: { error: '상태 조회가 너무 잦습니다. 잠시 후 다시 시도해 주세요.' }
 });
 
@@ -1156,9 +1174,7 @@ app.get('/api/status', generalApiLimiter, async (req, res) => {
 
     res.json({
         startTime: SERVER_START_TIME,
-        aiNodeStatus: aiNodeStatus,
-        host: os.hostname(),
-        platform: os.platform()
+        aiNodeStatus: aiNodeStatus
     });
 });
 

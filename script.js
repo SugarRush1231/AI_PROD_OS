@@ -909,6 +909,11 @@ fetchServerStatus().then(() => {
 });
 
 // --- LOGGING ENGINE ---
+// AI·사용자 글을 HTML에 넣을 때는 반드시 이걸 거친다
+function escapeHtmlText(t) {
+  return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function addLog(msg, type = 'default') {
   if (!UI.log) return;
   const entry = document.createElement('div');
@@ -1214,7 +1219,7 @@ if (UI.paramAngle && UI.angleInput) {
       txtContent += '------------------------------------\n\n';
 
       // HTML Append
-      htmlContent += `<h2>${sec.title}</h2><pre>${content}</pre>`;
+      htmlContent += `<h2>${sec.title}</h2><pre>${escapeHtmlText(content)}</pre>`;   // AI가 쓴 글은 글자로만 (스크립트 실행 방지)
     });
 
     htmlContent += '</body></html>';
@@ -4111,9 +4116,9 @@ RULES:
       const card = document.createElement('div');
       card.className = 'ap-scene';
       card.innerHTML = `<div class="ap-media" id="ap-media-${i}">대기 중</div>
-        <div style="font-weight:600; color: var(--fg);">#${i + 1} ${sc.title || ''}</div>
-        ${sc.caption ? `<div style="margin-top:4px; color: var(--skills-cyan); font-weight:600;"><span style="color: var(--fg-muted); font-weight:400;">자막 · </span>${sc.caption}</div>` : ''}
-        ${sc.narration ? `<div style="margin-top:4px; color: var(--fg);"><span style="color: var(--fg-muted);">내레이션 · </span>${sc.narration}</div>` : ''}
+        <div style="font-weight:600; color: var(--fg);">#${i + 1} ${escapeHtmlText(sc.title || '')}</div>
+        ${sc.caption ? `<div style="margin-top:4px; color: var(--skills-cyan); font-weight:600;"><span style="color: var(--fg-muted); font-weight:400;">자막 · </span>${escapeHtmlText(sc.caption)}</div>` : ''}
+        ${sc.narration ? `<div style="margin-top:4px; color: var(--fg);"><span style="color: var(--fg-muted);">내레이션 · </span>${escapeHtmlText(sc.narration)}</div>` : ''}
         <div id="ap-voice-${i}" style="margin-top:4px;"></div>
         <div id="ap-state-${i}" style="margin-top:4px;">준비</div>`;
       grid.appendChild(card);

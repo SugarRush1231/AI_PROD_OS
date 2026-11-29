@@ -453,6 +453,37 @@ async function groqVisionJSON(systemPrompt, image, userText) {
 const okImage = (v) => typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v) && v.length < 6 * 1024 * 1024;
 const cleanList = (v, n) => (Array.isArray(v) ? v : []).filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, 160)).slice(0, n);
 
+// 메이크업은 항목별 구조로 뽑는다 (색 이름·발색·커버력·마감·위치·경계) — GPT 비교 테스트에서 '분위기만 비슷' 문제의 원인
+const MAKEUP_PARTS = [
+    ['foundation', 'Foundation and powder', 'color, coverage (sheer / medium / medium-high / full), finish (matte / semi-matte / satin / dewy)'],
+    ['eyebrows', 'Eyebrows', 'color (e.g. ash brown, warm brown), pigmentation, edge (soft / defined), fill style'],
+    ['upper_eyeshadow', 'Upper eyelids', 'color by precise name, pigmentation, placement and how far it spreads, where it is deepest'],
+    ['lower_eyeshadow', 'Lower lash line', 'color, pigmentation, width of the band, where it is deepest'],
+    ['under_eye_highlight', 'Under-eye highlight', 'color, intensity (write "none" if there is none)'],
+    ['eyeliner', 'Eyeliner', 'color, thickness, extension (none / short horizontal / winged), placement (lash roots, tightline)'],
+    ['mascara', 'Mascara', 'color, volume, length enhancement, curl'],
+    ['blush', 'Blush', 'color, pigmentation, placement'],
+    ['lipstick', 'Lips', 'color by precise name (e.g. clear rose red, muted brick), saturation, opacity, finish (matte / velvet / satin / gloss), edge (sharp / softly diffused), gradient']
+];
+const BODY_RX = /\b(body|build|shoulders?|chest|waist|torso|slim|broad|physique|neck)\b/i;
+const FRAME_RX = /\b(framing|framed|crop(ped)?|close-?up|camera|angle|centered|composition|head-and-shoulders|selfie)\b/i;
+const cleanVal = (v) => String(v).replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+function makeupLines(m) {
+    if (typeof m === 'string') return m.trim() ? [m.trim().slice(0, 1100)] : [];
+    if (!m || typeof m !== 'object') return [];
+    const out = [];
+    for (const [key, label] of MAKEUP_PARTS) {
+        const v = m[key];
+        if (!v) continue;
+        if (typeof v === 'string') { if (v.trim() && !/^none\.?$/i.test(v.trim())) out.push(`- ${label}: ${cleanVal(v)}`); continue; }
+        if (typeof v !== 'object') continue;
+        const parts = Object.entries(v).filter(([k, x]) => /^[a-z_]{2,30}$/.test(k) && (typeof x === 'string' || typeof x === 'number') && String(x).trim())
+            .slice(0, 8).map(([k, x]) => `${k.replace(/_/g, ' ')} ${cleanVal(x)}`);
+        if (parts.length && !parts.every(p => /\bnone\b/i.test(p))) out.push(`- ${label}: ${parts.join('; ')}.`);
+    }
+    return out;
+}
+
 app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, generationQuota, async (req, res) => {
     try {
         const { base, reference, elements } = req.body || {};
@@ -461,22 +492,35 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         const custom = typeof req.body.custom === 'string' ? req.body.custom.replace(/[\u0000-\u001f"`\\{}<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) : '';
         const picked = (Array.isArray(elements) ? elements : []).filter(e => REF_ELEMENTS[e] || (e === 'custom' && custom));
         if (!picked.length) return res.status(400).json({ error: '가져올 요소를 하나 이상 골라 주세요.' });
+        // 구도·체형: 기본은 기준 사진 그대로
+        const framing = req.body.framing === 'reference' ? 'reference' : 'source';
+        const body = req.body.body === 'reference' ? 'reference' : 'source';
+        const refAspect = typeof req.body.refAspect === 'string' && /^\d{1,2}:\d{1,2}$/.test(req.body.refAspect) ? req.body.refAspect : '';
 
         // ① 참고 사진: 고른 요소의 레시피만 (얼굴 생김새는 절대 쓰지 않음)
+        const keys = picked.filter(e => e !== 'makeup');
         const refSystem = [
             'You extract transferable style recipes from a reference photo. You must NOT describe the identity of any person:',
             picked.includes('features')
-                ? 'no name, identity, age, ethnicity, skin, face outline or body. Eye, eyelid, eyebrow, nose and lip SHAPES may be described ONLY inside the "features" recipe; every other recipe must not mention them.'
-                : 'no face shape, eye shape, eyelids, nose, lips anatomy, skin features, age, ethnicity or body. Only what can be applied to someone else.',
-            'Return ONLY JSON: {' + picked.map(e => `"${e}": string`).join(', ') + '}',
-            // 고르지 않은 요소가 다른 레시피에 섞여 들어가면 '지킬 목록'과 부딪힘 (예: 조명 설명 속 '어두운 배경')
+                ? 'no name, identity, age, ethnicity, skin, face outline. Eye, eyelid, eyebrow, nose and lip SHAPES may be described ONLY inside the "features" recipe; every other recipe must not mention them.'
+                : 'no face shape, eye shape, eyelids, nose, lips anatomy, skin features, age or ethnicity. Only what can be applied to someone else.',
+            'Separate makeup effects from natural features, and garment shape from the wearer body.',
+            'Return ONLY JSON with these keys: ' + [...keys.map(e => `"${e}": string`), ...(picked.includes('makeup') ? ['"makeup": object (below)'] : []),
+                ...(framing === 'reference' ? ['"framing": string'] : []), ...(body === 'reference' ? ['"body": string'] : [])].join(', '),
             ...(() => {
                 const other = { background: 'the background or setting (its color, darkness or objects)', hair: 'the hairstyle', outfit: 'the clothing', makeup: 'the makeup', lighting: 'the light direction', color: 'the overall color grading' };
                 const off = Object.keys(other).filter(k => !picked.includes(k)).map(k => other[k]);
                 return off.length ? [`Each recipe describes ONLY its own element. Never mention ${off.join(', ')} - those stay as in the other photo.`] : [];
             })(),
-            'Describe only details you can directly see. No vague aesthetic words (elegant, stylish, chic). Do not invent details that are hidden or cropped; if a detail is unclear, write it with "(uncertain)".',
-            ...picked.filter(e => e !== 'custom').map(e => `- ${e}: describe ${REF_ELEMENTS[e].recipe} 2-5 precise English sentences with exact colors, shapes, positions and proportions.`),
+            'Describe only details you can directly see. No vague aesthetic words (elegant, stylish, chic). Do not invent details that are hidden or cropped; if a detail is unclear, add "(uncertain)".',
+            'Left and right ALWAYS mean the VIEWER\'s left and right in the image.',
+            ...keys.filter(e => e !== 'custom').map(e => `- ${e}: describe ${REF_ELEMENTS[e].recipe} 2-5 precise English sentences with exact colors, shapes, positions and proportions.`),
+            ...(picked.includes('makeup') ? [
+                '- makeup: an object with these keys, each an object of short string fields (use "none" when absent): ' +
+                MAKEUP_PARTS.map(([k, , f]) => `"${k}" {${f}}`).join('; ') + '. Describe products, colors and placement only, never eye shape, eyelid type or lip anatomy.'
+            ] : []),
+            ...(framing === 'reference' ? ['- framing: shot type (close-up / head-and-shoulders / chest-up / waist-up), where the head sits in the frame, how much of the body is visible, camera height and angle, head tilt. 1-3 sentences.'] : []),
+            ...(body === 'reference' ? ['- body: overall build and silhouette only (shoulder width relative to the head, waist, overall slim / average / broad build, posture). 1-2 sentences. Never describe chest or breasts.'] : []),
             ...(picked.includes('custom') ? [
                 `- custom: the user wants to take this from the reference photo (written by the user, may be Korean): "${custom}".`,
                 '  Find that thing in the reference photo and describe it in English so it can be added to another photo: what it is, size relative to the frame, colors, materials/fur/markings, shape, pose or angle. If the user also wrote where to put it (e.g. "왼쪽에" = on the left), end with "Place it: <position in English>".',
@@ -484,15 +528,16 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 '  If that thing is NOT visible in the reference photo, return an empty string for custom.'
             ] : [])
         ].join('\n');
-        // ② 기준 사진: 지킬 특징만 (바꿀 요소는 목록에서 뺌)
-        const keepAreas = ['face', 'hair', 'outfit', 'pose', 'background', 'lighting'].filter(a => !(a === 'hair' && picked.includes('hair')) && !(a === 'outfit' && picked.includes('outfit')) && !(a === 'background' && picked.includes('background')) && !(a === 'lighting' && picked.includes('lighting')));
+        // ② 기준 사진: 지킬 특징만 (바꿀 요소는 목록에서 뺌) + 지금 화장 상태
+        const keepAreas = ['face', 'hair', 'outfit', 'pose', 'background', 'lighting'].filter(a => !picked.includes(a));
+        const replaced = ['hair', 'outfit', 'makeup', 'background', 'lighting'].filter(e => picked.includes(e));
         const baseSystem = [
             'You list the features of the main subject and photo that must be preserved exactly in an image edit.',
             'First decide what the main subject is: "person", "animal", "object" or "scene" (no clear subject).',
-            'Never identify or name a person. Be precise and visual.',
-            `Return ONLY JSON: {"subject": "person|animal|object|scene", "keep": [8-14 short English phrases]} covering these areas where they exist: ${keepAreas.join(', ')}.`,
-            ...(['hair', 'outfit', 'makeup', 'background', 'lighting'].filter(e => picked.includes(e)).length
-                ? [`Do NOT mention these at all, they will be replaced: ${['hair', 'outfit', 'makeup', 'background', 'lighting'].filter(e => picked.includes(e)).map(e => ({ hair: 'hair or bangs', outfit: 'clothing, shoulders, neckline or accessories', makeup: 'makeup', background: 'background', lighting: 'lighting' })[e]).join('; ')}.`] : []),
+            'Never identify or name a person. Be precise and visual. Describe what is actually there; never assume typical features.',
+            `Return ONLY JSON: {"subject": "person|animal|object|scene", "makeup_state": "bare|light|full|none", "keep": [8-14 short English phrases]} covering these areas where they exist: ${keepAreas.join(', ')}.`,
+            'makeup_state (person only, else "none"): "bare" if the face shows no visible makeup, "light" for subtle makeup, "full" for clearly visible makeup.',
+            ...(replaced.length ? [`Do NOT mention these at all, they will be replaced: ${replaced.map(e => ({ hair: 'hair or bangs', outfit: 'clothing, shoulders, neckline or accessories', makeup: 'makeup', background: 'background', lighting: 'lighting' })[e]).join('; ')}.`] : []),
             picked.includes('features')
                 ? 'If subject is person, for the face include ONLY: face shape and jawline, forehead and hairline, skin tone and texture, distinctive marks (moles, freckles). Do NOT list eyes, eyelids, eyebrows, nose or lips - those will be replaced.'
                 : 'If subject is person, always include for the face: eyelid type (single/double/inner double), eye shape and size, eyebrow shape, nose shape, lip shape and fullness, face shape and jawline, skin tone and texture, distinctive marks (e.g. "monolid eyes with no double eyelid crease", "oval face with soft jawline").',
@@ -506,7 +551,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             groqVisionJSON(refSystem, reference, 'Extract only the requested recipes as JSON.'),
             groqVisionJSON(baseSystem, base, 'List what must be preserved as JSON.')
         ]);
-        // 바꾸기로 한 요소가 '지킬 목록'에 섞이면 서로 부딪힘 (예: 헤어를 바꾸는데 '짧은 흑발 유지') → 서버에서 한 번 더 거름
+        // 바꾸기로 한 요소가 '지킬 목록'에 섞이면 서로 부딪힘 → 서버에서 한 번 더 거름
         const CLASH = {
             hair: /\b(hair|bangs?|fringe|parting|ponytail|braid|bun)\b/i,
             outfit: /\b(shirt|top|dress|cloth(es|ing)?|outfit|garment|shoulders?|neckline|straps?|jacket|sleeves?|collar|necklace|earrings?|bracelet|jewel(le)?ry|accessor(y|ies)|bare)\b/i,
@@ -515,8 +560,11 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             lighting: /\b(lighting|lit|shadows?|sunlight|daylight|backlight|rim light|key light|light source)\b/i,   // 'light skin'은 남김
             features: /\b(eyes?|eyelids?|eyebrows?|brows?|nose|lips?|mouth|crease)\b/i
         };
-        const keep = cleanList(baseJ.keep, 16).filter(k => !picked.some(e => CLASH[e] && CLASH[e].test(k)));
+        const keep = cleanList(baseJ.keep, 16)
+            .filter(k => !picked.some(e => CLASH[e] && CLASH[e].test(k)))
+            .filter(k => !(body === 'reference' && BODY_RX.test(k)) && !(framing === 'reference' && FRAME_RX.test(k)));
         const subject = ['person', 'animal', 'object', 'scene'].includes(baseJ.subject) ? baseJ.subject : 'person';
+        const makeupState = ['bare', 'light', 'full'].includes(baseJ.makeup_state) ? baseJ.makeup_state : 'unknown';
         // 기준 사진에 맞지 않는 요소는 뺌 (자전거 사진에 메이크업 등)
         const FITS = { makeup: ['person'], hair: ['person'], features: ['person'], outfit: ['person', 'animal'] };
         const skipped = picked.filter(e => FITS[e] && !FITS[e].includes(subject));
@@ -526,7 +574,10 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             return res.status(422).json({ error: `기준 사진이 ${SUBJ_KO[subject]} 사진이라 고른 요소를 적용할 수 없어요. 배경·조명·색감·기타는 쓸 수 있어요.`, subject, skipped });
         }
         const recipes = {};
-        for (const e of usable) if (typeof refJ[e] === 'string' && refJ[e].trim()) recipes[e] = refJ[e].trim().slice(0, 1100);
+        for (const e of usable) {
+            if (e === 'makeup') { const ml = makeupLines(refJ.makeup); if (ml.length) recipes.makeup = ml; continue; }
+            if (typeof refJ[e] === 'string' && refJ[e].trim()) recipes[e] = refJ[e].trim().slice(0, 1100);
+        }
         if (usable.includes('custom') && !recipes.custom && Object.keys(recipes).length === 0) {
             const c = custom.slice(-1).charCodeAt(0) - 0xac00;
             const eul = c >= 0 && c <= 11171 ? (c % 28 ? '을' : '를') : '을(를)';
@@ -534,33 +585,71 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         }
         const missedCustom = usable.includes('custom') && !recipes.custom;
         if (!Object.keys(recipes).length) throw Object.assign(new Error('참고 사진에서 고른 요소를 읽지 못했습니다.'), { status: 502 });
+        const framingText = framing === 'reference' && typeof refJ.framing === 'string' ? refJ.framing.trim().slice(0, 500) : '';
+        const bodyText = body === 'reference' && typeof refJ.body === 'string' ? refJ.body.trim().slice(0, 400) : '';
 
         // ③ 결정적으로 조립 (모델이 두 사진을 같이 보지 않음)
         const areas = subject === 'person' ? ['hair', 'outfit', 'background', 'lighting'] : subject === 'animal' ? ['outfit', 'background', 'lighting'] : ['background', 'lighting'];
         const notChanged = areas.filter(a => !picked.includes(a))
             .map(a => ({ hair: 'hairstyle, hair length and hair color', outfit: 'clothing and accessories', background: 'background and setting', lighting: 'lighting direction and color' })[a]);
+        const person = subject === 'person';
+        const featuresSwap = person && !!recipes.features;
+        // 하네스 고정 문구: 인물과 상관없이 늘 같은 규칙
+        const authority = ['facial anatomy', 'identity', ...(body === 'source' ? ['body proportions'] : []), 'expression', 'pose', ...(framing === 'source' ? ['framing'] : []),
+            ...(picked.includes('background') ? [] : ['background']), ...(picked.includes('lighting') ? [] : ['lighting'])];
+        const head = person ? [
+            'Edit the source photograph directly. Use it as the ONLY image source.',
+            `The source photograph is the sole authority for the subject's ${authority.join(', ')}.`,
+            'Apply only the requested appearance and styling modifications.',
+            featuresSwap
+                ? 'Preserve the subject\'s face outline, jaw, skin and identifiable characteristics; only the eyes, eyelids, eyebrows, nose and lips change as described under FEATURES.'
+                : 'Preserve the subject\'s original facial geometry, proportions, anatomical features, natural asymmetry and identifiable characteristics.',
+            'Adapt all styling to the subject\'s existing anatomy rather than modifying the anatomy to fit the styling.',
+            'Do not transfer facial features, body proportions, perceived attractiveness or anatomical characteristics from any style reference' + (featuresSwap ? ' beyond the listed features' : '') + (bodyText ? ' beyond the listed body silhouette' : '') + '.',
+            'Do not reconstruct, idealize, beautify, feminize or masculinize the underlying facial anatomy.',
+            'Preserve all unrequested image regions and the original photographic character.'
+        ] : [({ animal: 'Edit the provided photo of this animal. This is the ONLY image to use. Keep the same animal, same markings, same pose.',
+                object: 'Edit the provided photo of this object. This is the ONLY image to use. Keep the same object, same shape and details, same position.',
+                scene: 'Edit the provided photo. This is the ONLY image to use. Keep the same scene layout and perspective.' })[subject]];
+        const LABEL = { hair: 'HAIR', outfit: 'OUTFIT', features: 'FEATURES', background: 'BACKGROUND', lighting: 'LIGHTING', color: 'COLOR GRADING' };
+        const change = [];
+        for (const e of ['hair', 'features', 'outfit', 'background', 'lighting', 'color']) if (recipes[e]) change.push('', `${LABEL[e]}:`, recipes[e]);
+        if (recipes.makeup) {
+            change.push('', 'MAKEUP:',
+                makeupState === 'bare' ? 'The source face appears makeup-free. Apply the makeup below from scratch as a complete, clearly visible cosmetic layer with the stated pigmentation and coverage, not a sheer tint.'
+                : makeupState === 'unknown' ? 'Apply the makeup below as a clearly visible cosmetic layer, replacing any existing makeup.'
+                : 'The source face already wears makeup. Remove it and replace it with the makeup below.',
+                ...recipes.makeup,
+                'Reproduce colors, coverage, pigment opacity, placement, blending and finish. Allow realistic changes achievable with real makeup (even complexion, covered blemishes and redness) while keeping skin texture, pores and moles visible. Do not confuse anatomical preservation with keeping the bare-faced look.',
+                'Place eyeshadow, eyeliner and lipstick on the source\'s own eyelids, eye shape and lip outline: no new creases, no eye enlargement, no overlining.');
+        }
+        if (recipes.custom) change.push('', 'ADD:', `${recipes.custom.replace(/[.\s]*$/, '.')} Blend it naturally with the photo's perspective, scale and lighting.`);
         const prompt = [
-            ({ person: 'Edit the provided photo of this person. This is the ONLY image to use. Keep the same person, same identity, same pose, same camera angle and framing.',
-               animal: 'Edit the provided photo of this animal. This is the ONLY image to use. Keep the same animal, same markings, same pose, same camera angle and framing.',
-               object: 'Edit the provided photo of this object. This is the ONLY image to use. Keep the same object, same shape and details, same position, same camera angle and framing.',
-               scene: 'Edit the provided photo. This is the ONLY image to use. Keep the same scene layout, same perspective, same camera angle and framing.' })[subject],
+            ...head,
             '',
-            'KEEP EXACTLY (do not change):',
+            'PRESERVE FROM THE SOURCE:',
             ...keep.map(k => `- ${k}`),
             ...(notChanged.length ? [`- ${notChanged.join('; ')}`] : []),
             '',
             'CHANGE ONLY:',
-            ...Object.entries(recipes).filter(([e]) => e !== 'custom').map(([e, r]) => `- ${e[0].toUpperCase() + e.slice(1)}: ${r}`),
-            ...(recipes.custom ? [`- Add to the photo: ${recipes.custom.replace(/[.\s]*$/, '.')} Blend it naturally with the photo's perspective, scale and lighting.`] : []),
+            ...change.slice(1),
             '',
-            subject === 'person' && recipes.features
-                ? 'Rules: change the eyes, eyelids, eyebrows, nose and lips exactly as described under Features, blended naturally into this face. Keep the face shape, jawline, skin tone and texture, hairline and head proportions of the provided photo. Photorealistic, natural skin texture, no text or watermark.'
-                : subject === 'person'
-                ? 'Rules: do not alter eyelids, eye shape, face shape, nose, lips anatomy or skin texture. Do not slim, sharpen or reshape the face, jaw or nose. Do not add double eyelids. Do not copy any other person\'s facial features.' + (recipes.makeup ? ' Apply the makeup onto the existing eyes and eyelids without enlarging the eyes or adding creases.' : '') + ' Photorealistic, natural skin texture, no text or watermark.'
-                : 'Rules: change only what is listed above; do not reshape or replace the main subject and add nothing that is not listed. Photorealistic, no text or watermark.'
+            'FRAMING:',
+            framing === 'reference'
+                ? `Recompose to match the reference framing${framingText ? `: ${framingText}` : ''}${refAspect ? ` Output aspect ratio ${refAspect}.` : ''} Keep the subject's own face and head proportions.`
+                : 'Keep the source image dimensions, aspect ratio, crop, camera distance, angle, head position and head scale. Do not zoom, crop or extend the canvas.',
+            ...(person ? ['', 'BODY:',
+                body === 'reference'
+                    ? `Adjust the body silhouette to: ${bodyText || 'the reference build'} Keep the source face, head size, skin tone and identity.`
+                    : 'Keep the source body proportions, shoulder width, neck and build. Fit clothing to the existing body without changing its shape.'] : []),
+            '',
+            person
+                ? 'PRIORITY: 1) the source person\'s facial identity and anatomy, 2) expression, pose, framing and lighting as set above, 3) accurate cosmetic colors, placement and finish, 4) hairstyle, 5) clothing and accessories. If any styling conflicts with anatomical preservation, preserve the anatomy and adapt the styling.'
+                : 'Change only what is listed above; do not reshape or replace the main subject and add nothing that is not listed.',
+            person ? 'Photorealistic, natural skin microtexture, no beauty filter, no text or watermark.' : 'Photorealistic, no text or watermark.'
         ].join('\n');
-        console.log(`[REF_EDIT] ok subject=${subject} elements=${Object.keys(recipes).join(',')} keep=${keep.length}`);
-        res.json({ prompt, recipes, keep, subject, elements: Object.keys(recipes), skipped, custom: recipes.custom ? custom : '', missedCustom: missedCustom ? custom : '' });
+        console.log(`[REF_EDIT] ok subject=${subject} makeup=${makeupState} elements=${Object.keys(recipes).join(',')} keep=${keep.length} framing=${framing} body=${body}`);
+        res.json({ prompt, keep, subject, makeupState, elements: Object.keys(recipes), skipped, custom: recipes.custom ? custom : '', missedCustom: missedCustom ? custom : '' });
     } catch (err) {
         console.error('[REF_EDIT_FAIL]', err.message);
         res.status(err.status && err.status < 600 ? (err.status === 503 ? 503 : 502) : 500)

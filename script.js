@@ -5025,6 +5025,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   const runBtn = document.getElementById('refedit-run');
   if (!panel || !toggle || !input || !runBtn) return;
   const imgs = { base: null, reference: null };
+  let refAspect = '';
   let target = 'base', busy = false;
   const statusBox = document.getElementById('img2prompt-status');
   const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -5068,6 +5069,11 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     const data = await shrinkImageFile(file, 1024);
     if (!data) { alert('사진을 열 수 없습니다.'); return; }
     imgs[slot] = data;
+    if (slot === 'reference') {   // 참고 사진 비율 (구도를 '참고 사진처럼'으로 할 때 씀): 흔한 비율 중 가장 가까운 것
+      const im = new Image(); im.src = data; await im.decode().catch(() => {});
+      const r = im.naturalWidth / im.naturalHeight;
+      refAspect = r ? ['1:1', '4:5', '3:4', '2:3', '9:16', '5:4', '4:3', '3:2', '16:9'].map(t => [t, t.split(':').reduce((a, b) => a / b)]).sort((x, y) => Math.abs(x[1] - r) - Math.abs(y[1] - r))[0][0] : '';
+    }
     const box = panel.querySelector(`.refedit-slot[data-slot="${slot}"]`);
     const img = box.querySelector('img'); img.src = data; img.hidden = false;
     box.classList.add('has-img'); box.querySelector('.refedit-x').hidden = false;
@@ -5110,7 +5116,9 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     try {
       const res = await apiFetch('/api/reference-edit-prompt', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ base: imgs.base, reference: imgs.reference, elements: picked(), custom: customText() })
+        body: JSON.stringify({ base: imgs.base, reference: imgs.reference, elements: picked(), custom: customText(),
+          framing: panel.querySelector('input[name="refedit-framing"]:checked')?.value || 'source',
+          body: panel.querySelector('input[name="refedit-body"]:checked')?.value || 'source', refAspect })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || '사진 분석에 실패했습니다.');

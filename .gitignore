@@ -1,6 +1,12 @@
 .env
 .env.*
+/node_modules/
+/.serena/
 uploads/
+
+# PostgreSQL 전환 전 로컬 프리셋 백업
+/presets.json
+/user_presets/
 
 # 예시 이미지 원본(PNG, 대용량) — 사이트엔 img/presets/*.webp 사용
 _preset_originals/

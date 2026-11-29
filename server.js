@@ -460,11 +460,15 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         // ② 기준 사진: 지킬 특징만 (바꿀 요소는 목록에서 뺌)
         const keepAreas = ['face', 'hair', 'outfit', 'pose', 'background', 'lighting'].filter(a => !(a === 'hair' && picked.includes('hair')) && !(a === 'outfit' && picked.includes('outfit')) && !(a === 'background' && picked.includes('background')) && !(a === 'lighting' && picked.includes('lighting')));
         const baseSystem = [
-            'You list the features of the person and photo that must be preserved exactly in an image edit.',
-            'Do not identify or name the person. Be precise and visual, e.g. "monolid eyes with no double eyelid crease", "slightly downturned outer eye corners", "oval face with soft jawline", "small mole under left eye".',
-            `Return ONLY JSON: {"keep": [8-14 short English phrases]} covering these areas: ${keepAreas.join(', ')}.`,
-            'For the face always include: eyelid type (single/double/inner double), eye shape and size, eyebrow shape, nose shape, lip shape and fullness, face shape and jawline, skin tone and texture, distinctive marks.',
-            picked.includes('makeup') ? 'Describe the face structure only, not the current makeup.' : ''
+            'You list the features of the main subject and photo that must be preserved exactly in an image edit.',
+            'First decide what the main subject is: "person", "animal", "object" or "scene" (no clear subject).',
+            'Never identify or name a person. Be precise and visual.',
+            `Return ONLY JSON: {"subject": "person|animal|object|scene", "keep": [8-14 short English phrases]} covering these areas where they exist: ${keepAreas.join(', ')}.`,
+            'If subject is person, always include for the face: eyelid type (single/double/inner double), eye shape and size, eyebrow shape, nose shape, lip shape and fullness, face shape and jawline, skin tone and texture, distinctive marks (e.g. "monolid eyes with no double eyelid crease", "oval face with soft jawline").',
+            'If subject is animal: species/breed look, fur color and markings, eye color, ear and face shape, body pose.',
+            'If subject is object: shape, proportions, materials, colors, labels/logos as printed, position and angle.',
+            'If scene: layout, main structures, perspective and camera position.',
+            picked.includes('makeup') ? 'For a person describe the face structure only, not the current makeup.' : ''
         ].join('\n');
 
         const [refJ, baseJ] = await Promise.all([
@@ -475,12 +479,16 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         for (const e of picked) if (typeof refJ[e] === 'string' && refJ[e].trim()) recipes[e] = refJ[e].trim().slice(0, 700);
         if (!Object.keys(recipes).length) throw Object.assign(new Error('참고 사진에서 고른 요소를 읽지 못했습니다.'), { status: 502 });
         const keep = cleanList(baseJ.keep, 16);
+        const subject = ['person', 'animal', 'object', 'scene'].includes(baseJ.subject) ? baseJ.subject : 'person';
 
         // ③ 결정적으로 조립 (모델이 두 사진을 같이 보지 않음)
         const notChanged = ['hair', 'outfit', 'background', 'lighting'].filter(a => !picked.includes(a))
             .map(a => ({ hair: 'hairstyle, hair length and hair color', outfit: 'clothing and accessories', background: 'background and setting', lighting: 'lighting direction and color' })[a]);
         const prompt = [
-            'Edit the provided photo of this person. This is the ONLY image to use. Keep the same person, same identity, same pose, same camera angle and framing.',
+            ({ person: 'Edit the provided photo of this person. This is the ONLY image to use. Keep the same person, same identity, same pose, same camera angle and framing.',
+               animal: 'Edit the provided photo of this animal. This is the ONLY image to use. Keep the same animal, same markings, same pose, same camera angle and framing.',
+               object: 'Edit the provided photo of this object. This is the ONLY image to use. Keep the same object, same shape and details, same position, same camera angle and framing.',
+               scene: 'Edit the provided photo. This is the ONLY image to use. Keep the same scene layout, same perspective, same camera angle and framing.' })[subject],
             '',
             'KEEP EXACTLY (do not change):',
             ...keep.map(k => `- ${k}`),
@@ -489,10 +497,12 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             'CHANGE ONLY:',
             ...Object.entries(recipes).map(([e, r]) => `- ${REF_ELEMENTS[e].ko === '메이크업' ? 'Makeup' : e[0].toUpperCase() + e.slice(1)}: ${r}`),
             '',
-            'Rules: do not alter eyelids, eye shape, face shape, nose, lips anatomy or skin texture. Do not add double eyelids. Do not copy any other person\'s facial features. Photorealistic, natural skin texture, no text or watermark.'
+            subject === 'person'
+                ? 'Rules: do not alter eyelids, eye shape, face shape, nose, lips anatomy or skin texture. Do not add double eyelids. Do not copy any other person\'s facial features. Photorealistic, natural skin texture, no text or watermark.'
+                : 'Rules: change only what is listed above; do not reshape, replace or add the main subject. Photorealistic, no text or watermark.'
         ].join('\n');
-        console.log(`[REF_EDIT] ok elements=${Object.keys(recipes).join(',')} keep=${keep.length}`);
-        res.json({ prompt, recipes, keep, elements: Object.keys(recipes) });
+        console.log(`[REF_EDIT] ok subject=${subject} elements=${Object.keys(recipes).join(',')} keep=${keep.length}`);
+        res.json({ prompt, recipes, keep, subject, elements: Object.keys(recipes) });
     } catch (err) {
         console.error('[REF_EDIT_FAIL]', err.message);
         res.status(err.status && err.status < 600 ? (err.status === 503 ? 503 : 502) : 500)

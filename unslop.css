@@ -197,3 +197,27 @@ html body.app-view .app-navigation a:focus-visible { outline-color: var(--accent
 
 /* L1~L3 진행 표시: 청록 배경 → 면 한 단계 */
 .layer.active { background: var(--raised) !important; }
+
+
+/* 이미지로 시작: 진행·결과 안내 */
+.img2prompt-status { margin-top: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--raised); display: flex; flex-direction: column; gap: 10px; font-size: .8125rem; color: var(--fg); }
+.img2prompt-status[hidden] { display: none; }
+.img2prompt-status.is-busy { border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)); }
+.img2prompt-status.is-error { border-color: color-mix(in srgb, var(--err-fg) 45%, var(--border-strong)); }
+.i2p-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.i2p-row b { font-weight: 600; }
+.i2p-muted { color: var(--fg-muted); }
+.i2p-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border-strong); border-top-color: var(--accent); animation: i2p-spin .8s linear infinite; }
+@keyframes i2p-spin { to { transform: rotate(360deg); } }
+.i2p-steps { display: flex; gap: 16px; margin: 0; padding: 0; list-style: none; color: var(--fg-muted); font-size: .75rem; }
+.i2p-steps li::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); margin-right: 6px; vertical-align: middle; }
+.i2p-steps li.now { color: var(--fg); }
+.i2p-steps li.now::before { background: var(--accent); }
+.i2p-steps li.done::before { background: var(--ok-fg); }
+.i2p-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.i2p-chip { padding: 3px 8px; border-radius: 6px; background: var(--panel); border: 1px solid var(--border); font-size: .75rem; color: var(--fg); }
+.i2p-chip em { font-style: normal; color: var(--fg-muted); margin-right: 2px; }
+.i2p-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* 사진에서 채운 칸: 잠깐 앰버 테두리 */
+.i2p-changed { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 8px; transition: outline-color 1.2s var(--ease); }
+@media (prefers-reduced-motion: reduce) { .i2p-spin { animation-duration: 2.4s; } }

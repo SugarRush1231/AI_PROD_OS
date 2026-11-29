@@ -4875,8 +4875,54 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     return true;
   };
 
+  // 진행·결과 안내 칸 (01 바로 아래): 사용자가 지금 무슨 일이 일어나는지 알 수 있게
+  const statusBox = document.getElementById('img2prompt-status');
+  const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const STEPS = ['사진 읽는 중', '프롬프트 작성 중', '설정 채우는 중'];
+  let stepTimer = null;
+  function showProgress() {
+    if (!statusBox) return;
+    let i = 0;
+    const paint = () => {
+      statusBox.innerHTML = `<div class="i2p-row"><span class="i2p-spin" aria-hidden="true"></span><b>사진 분석 중</b><span class="i2p-muted">· ${STEPS[i]}… 보통 5~15초</span></div>
+        <ol class="i2p-steps">${STEPS.map((s, k) => `<li class="${k < i ? 'done' : k === i ? 'now' : ''}">${s}</li>`).join('')}</ol>`;
+    };
+    paint(); statusBox.hidden = false; statusBox.className = 'img2prompt-status is-busy';
+    clearInterval(stepTimer);
+    stepTimer = setInterval(() => { if (i < STEPS.length - 1) { i++; paint(); } }, 4000);
+  }
+  function showResult(changes) {
+    clearInterval(stepTimer);
+    if (!statusBox) return;
+    statusBox.className = 'img2prompt-status is-done';
+    statusBox.innerHTML = `<div class="i2p-row"><b>사진을 읽어 설정 ${changes.length}개를 채웠어요</b><span class="i2p-muted">· 바뀐 칸은 잠깐 표시돼요. 01 문장을 고쳐 다른 인물에게 적용할 수 있어요</span></div>
+      <div class="i2p-chips">${changes.slice(0, 12).map(c => `<span class="i2p-chip"><em>${esc(c.k)}</em> ${esc(c.v)}</span>`).join('')}</div>
+      <div class="i2p-actions">
+        <button type="button" class="btn-copy" data-i2p="view">만든 프롬프트 보기 ↓</button>
+        <button type="button" class="btn-copy" data-i2p="studio">이 프롬프트로 이미지 생성 →</button>
+      </div>`;
+    statusBox.hidden = false;
+  }
+  function showError(msg) {
+    clearInterval(stepTimer);
+    if (!statusBox) return;
+    statusBox.className = 'img2prompt-status is-error';
+    statusBox.innerHTML = `<div class="i2p-row"><b>사진을 분석하지 못했어요</b><span class="i2p-muted">· ${esc(msg)}</span></div>
+      <div class="i2p-actions"><button type="button" class="btn-copy" data-i2p="retry">다시 시도</button></div>`;
+    statusBox.hidden = false;
+  }
+  let lastFile = null;
+  statusBox?.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-i2p]')?.dataset.i2p;
+    if (act === 'view') UI.optimizedOutput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (act === 'studio') document.getElementById('send-to-studio-btn')?.click();
+    if (act === 'retry' && lastFile) run(lastFile);
+  });
+  const flash = (el) => { const g = el && (el.closest('.param-group') || el); if (!g) return; g.classList.remove('i2p-changed'); void g.offsetWidth; g.classList.add('i2p-changed'); setTimeout(() => g.classList.remove('i2p-changed'), 2600); };
+
   async function run(file) {
     if (busy || !file) return;
+    lastFile = file;
     if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { alert('JPG·PNG·WEBP 사진만 분석할 수 있습니다.'); return; }
     const image = await shrinkImageFile(file, 1024);
     if (!image) { alert('사진을 열 수 없습니다.'); return; }
@@ -4884,6 +4930,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     const label = btn.innerHTML;
     btn.disabled = true; btn.lastChild.textContent = ' 분석 중…';
     if (thumb) { thumb.src = image; document.getElementById('img2prompt-ref').hidden = false; }
+    showProgress();
     const modeSel = document.getElementById('param-output-mode');
     const mode = modeSel ? modeSel.value : 'zimage';
     setLabLayer(0, 'run', '사진 분석 준비…');
@@ -4902,9 +4949,16 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
 
       // 02: 피사체 유형 먼저 (유형별 칸이 바뀌므로), 그다음 나머지
       const params = data.params || {};
-      if (params['param-type']) setSelect('param-type', params['param-type']);
+      const changes = [];
+      const note = (id) => {
+        const sel = document.getElementById(id); if (!sel || sel.value === 'none' || sel.value === 'auto') return;
+        const lab = (sel.closest('.param-group')?.querySelector('label')?.textContent || id).replace(/\s*\(.*?\)\s*$/, '').trim();
+        changes.push({ k: lab, v: (sel.options[sel.selectedIndex]?.text || sel.value).replace(/\s*\(.*?\)\s*$/, '') });
+        flash(sel);
+      };
+      if (params['param-type'] && setSelect('param-type', params['param-type'])) note('param-type');
       let applied = 0;
-      Object.entries(params).forEach(([id, v]) => { if (id !== 'param-type' && setSelect(id, v)) applied++; });
+      Object.entries(params).forEach(([id, v]) => { if (id !== 'param-type' && setSelect(id, v)) { applied++; note(id); } });
 
       // 03·04: 값이 있으면 패널을 펼쳐 반영 (펼침 = 프롬프트에 반영)
       if (window.LightingLab) {
@@ -4915,11 +4969,16 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
           const patch = {};
           ['azimuth', 'elevation', 'intensity', 'colorTemperatureK'].forEach(k => { if (L[k] !== undefined && L[k] !== null) patch[k] = L[k]; });
           if (Object.keys(patch).length) window.LightingLab.setLighting(patch);
+          const ls = window.LightingLab.getState().lighting;
+          changes.push({ k: '조명', v: `${L.preset ? window.LightingLab.PRESETS[L.preset].label + ' · ' : ''}${ls.azimuth}° · 고도 ${ls.elevation}°` });
+          flash(document.getElementById('lighting-panel'));
         }
         if (O.cameraType || O.focal || O.aperture) {
           window.LightingLab.setPanel('optics', true);
           const op = {}; ['cameraType', 'focal', 'aperture'].forEach(k => { if (O[k]) op[k] = O[k]; });
           window.LightingLab.setOptics(op);
+          changes.push({ k: '렌즈', v: [O.cameraType && (document.querySelector(`#op-camera option[value="${O.cameraType}"]`)?.textContent || O.cameraType), O.focal && O.focal + 'mm', O.aperture && 'f/' + O.aperture].filter(Boolean).join(' · ') });
+          flash(document.getElementById('optics-panel'));
         }
       }
 
@@ -4928,12 +4987,14 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
       if (UI.optimizedOutput) { stopLoadingAnimation(UI.optimizedOutput); UI.optimizedOutput.innerText = data.prompt; }
       if (typeof renderLabParamSummary === 'function') renderLabParamSummary();
       if (window.LightingLab) window.LightingLab.markGenerated();
-      setLabLayer(2, 'done', `설정 ${applied}개 적용`);
+      setLabLayer(2, 'done', `설정 ${changes.length}개 적용`);
+      showResult(changes);
       addLog(`이미지 분석 완료 · 파라미터 ${applied}개 적용`, 'success');
     } catch (err) {
       if (UI.optimizedOutput) { stopLoadingAnimation(UI.optimizedOutput); UI.optimizedOutput.innerText = err.message; }
       [0, 1, 2].forEach(i => { const l = UI.layers && UI.layers[i]; if (l && l.dataset.st !== 'done') setLabLayer(i, 'fail', '실패'); });
       addLog(`이미지 분석 실패: ${err.message}`, 'error');
+      showError(err.message);
     } finally {
       busy = false; btn.disabled = false; btn.innerHTML = label;
     }

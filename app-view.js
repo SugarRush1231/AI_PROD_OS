@@ -28,8 +28,9 @@
     if (title) title.textContent = titles[section.id];
   }
 
-  function showWorkspace() {
-    const target = workspaces.has(location.hash) ? location.hash : '#image-studio';
+  // 탭 전환은 주소를 바꾸지 않고 화면만 바꾼다 (주소창엔 /app 만)
+  function showWorkspace(wanted) {
+    const target = workspaces.has(wanted) ? wanted : '#image-studio';
     for (const [hash, section] of workspaces) section.classList.toggle('app-current', hash === target);
     // 배경 지우기는 이미지 탭 안에서 이미지 제작 아래에 같이 보여줌
     document.getElementById('bg-remover')?.classList.toggle('app-current', target === '#image-studio');
@@ -39,9 +40,11 @@
     }
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
+  for (const link of links) link.addEventListener('click', (e) => { e.preventDefault(); showWorkspace(link.hash); });
+  window.AppView = { show: (id) => showWorkspace(id.startsWith('#') ? id : '#' + id) };
 
-  window.addEventListener('hashchange', showWorkspace);
   nav.hidden = false;
-  showWorkspace();
+  showWorkspace(location.hash);   // 예전 주소(/app#video-studio)로 들어오면 그 탭으로
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   document.body.classList.add('app-ready');
 })();

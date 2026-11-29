@@ -5,8 +5,8 @@ const isAppView = document.body.classList.contains('app-view');
 const googleSignInUrl = isAppView ? '/auth/google?view=app' : '/auth/google';
 
 function focusStudio(id) {
-  if (isAppView && location.hash !== `#${id}`) {
-    location.hash = id;
+  if (isAppView && window.AppView) {   // /app: 주소는 그대로 두고 탭만 바꿈
+    window.AppView.show(id);
     return;
   }
   document.getElementById(id)?.scrollIntoView({

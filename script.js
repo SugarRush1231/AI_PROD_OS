@@ -4883,7 +4883,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     busy = true;
     const label = btn.innerHTML;
     btn.disabled = true; btn.lastChild.textContent = ' 분석 중…';
-    if (thumb) { thumb.src = image; thumb.hidden = false; }
+    if (thumb) { thumb.src = image; document.getElementById('img2prompt-ref').hidden = false; }
     const modeSel = document.getElementById('param-output-mode');
     const mode = modeSel ? modeSel.value : 'zimage';
     setLabLayer(0, 'run', '사진 분석 준비…');
@@ -4941,5 +4941,11 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
 
   btn.addEventListener('click', () => input.click());
   input.addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; run(f); });
+  // 분석한 사진: 누르면 크게 보기, ×로 지우기 (설정·프롬프트는 그대로 둠)
+  document.getElementById('img2prompt-view')?.addEventListener('click', () => { if (thumb && thumb.src) openImageViewer(thumb.src); });
+  document.getElementById('img2prompt-clear')?.addEventListener('click', () => {
+    const ref = document.getElementById('img2prompt-ref'); if (ref) ref.hidden = true;
+    if (thumb) thumb.removeAttribute('src');
+  });
   window.Img2Prompt = { run };
 })();

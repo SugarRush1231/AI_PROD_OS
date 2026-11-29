@@ -440,7 +440,12 @@
             </button>
             <span class="img2prompt-hint">사진을 넣거나 이 영역에 끌어다 놓으면 프롬프트와 02~04 설정을 채워 드려요</span>
             <input type="file" id="img2prompt-file" accept="image/jpeg,image/png,image/webp" hidden>
-            <img id="img2prompt-thumb" class="img2prompt-thumb" alt="분석한 사진" hidden>
+            <div id="img2prompt-ref" class="img2prompt-ref" hidden>
+              <button type="button" id="img2prompt-view" class="img2prompt-view" aria-label="분석한 사진 크게 보기">
+                <img id="img2prompt-thumb" alt="분석한 사진">
+              </button>
+              <button type="button" id="img2prompt-clear" class="img2prompt-clear" aria-label="분석한 사진 지우기">×</button>
+            </div>
           </div>
         </div>
 

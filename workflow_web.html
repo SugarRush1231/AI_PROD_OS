@@ -444,7 +444,7 @@
               요소 가져오기
             </button>
             <span class="img2prompt-hint">사진을 넣거나 이 영역에 끌어다 놓으면 프롬프트와 02~04 설정을 채워 드려요</span>
-            <input type="file" id="img2prompt-file" accept="image/jpeg,image/png,image/webp" hidden>
+            <input type="file" id="img2prompt-file" accept="image/*" hidden>
             <div id="img2prompt-ref" class="img2prompt-ref" hidden>
               <button type="button" id="img2prompt-view" class="img2prompt-view" aria-label="분석한 사진 크게 보기">
                 <img id="img2prompt-thumb" alt="분석한 사진">
@@ -468,7 +468,7 @@
                 <span class="refedit-slot-sub">고른 요소만 가져와요</span>
                 <button type="button" class="img2prompt-clear refedit-x" aria-label="참고 사진 지우기" hidden>×</button>
               </div>
-              <input type="file" id="refedit-file" accept="image/jpeg,image/png,image/webp" hidden>
+              <input type="file" id="refedit-file" accept="image/*" hidden>
             </div>
             <div class="refedit-chips" role="group" aria-label="가져올 요소">
               <button type="button" class="refedit-chip" data-el="makeup" aria-pressed="false">메이크업</button>
@@ -1018,7 +1018,7 @@
             <button type="button" id="bgr-again" class="btn-copy bgr-btn" hidden>다른 사진</button>
           </div>
         </div>
-        <input type="file" id="bgr-file" accept="image/jpeg,image/png,image/webp" hidden>
+        <input type="file" id="bgr-file" accept="image/*" hidden>
       </div>
     </section>
 
@@ -1071,7 +1071,7 @@
             <div class="video-frame-settings" style="margin-top: 16px;">
               <div class="label-mono" style="font-size: 0.7rem; color: var(--fg-dim); margin-bottom: 6px;">Reference images · 최대 7장</div>
               <p class="vref-hint">첨부 이미지의 번호를 누르면 프롬프트에 참조가 삽입됩니다.</p>
-              <input type="file" id="video-ref-file" accept="image/jpeg,image/png,image/webp" multiple style="display: none;">
+              <input type="file" id="video-ref-file" accept="image/*" multiple style="display: none;">
               <div id="video-ref-grid" class="vref-grid" aria-live="polite"></div>
             </div>
           </div>
@@ -1144,7 +1144,7 @@
             <img id="ap-ref-img" alt="기준 사진">
             <button type="button" class="img2prompt-clear" id="ap-ref-clear" aria-label="기준 사진 지우기">×</button>
           </div>
-          <input type="file" id="ap-ref-file" accept="image/jpeg,image/png,image/webp" hidden>
+          <input type="file" id="ap-ref-file" accept="image/*" hidden>
         </div>
         <div id="ap-ref-status" class="img2prompt-status" role="status" aria-live="polite" hidden></div>
         <div class="ap-settings" style="display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-top: 12px;">

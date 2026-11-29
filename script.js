@@ -5102,7 +5102,8 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   // 패널이 열려 있을 때 칸 밖(02 영역 등)에 떨어뜨린 사진은 빈 칸부터 채움
   window.RefEdit = {
     isOpen: () => !panel.hidden,
-    drop: (file) => setSlot(!imgs.base ? 'base' : !imgs.reference ? 'reference' : 'reference', file)
+    // 칸 밖에 놓은 사진은 어느 칸인지 알 수 없어 넣지 않음 (기준·참고가 뒤바뀌는 사고 방지)
+    drop: () => paint('error', '사진을 기준 사진 칸이나 참고 사진 칸 위에 놓아 주세요')
   };
 
   runBtn.addEventListener('click', async () => {
@@ -5132,6 +5133,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
       // 받침에 따라 은/는 (한글이 아니면 '은(는)')
       const eun = (w) => { const c = String(w).replace(/['\s]+$/, '').slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c <= 11171 ? (c % 28 ? '은' : '는') : '은(는)'; };
       if (data.skipped && data.skipped.length) notes.push(`기준 사진이 ${subjKo} 사진이라 ${data.skipped.map(e => names[e] || e).join('·')}${eun(names[data.skipped[data.skipped.length - 1]] || '')} 뺐어요`);
+      if (data.unread && data.unread.length) notes.push(`참고 사진에서 ${data.unread.map(e => names[e] || e).join('·')}${eun(names[data.unread[data.unread.length - 1]] || '')} 읽지 못해 빠졌어요. 다시 만들어 보세요`);
       if (data.missedCustom) notes.push(`참고 사진에서 '${data.missedCustom}'${eun(data.missedCustom)} 찾지 못해 뺐어요`);
       paint('done', `완료 · ${esc((data.elements || []).map(e => names[e] || e).join(', '))}만 가져오는 프롬프트예요. 편집할 땐 <strong>기준 사진만</strong> 넣으세요${notes.length ? '<br>' + esc(notes.join(' · ')) : ''}`);
       addLog(`요소 가져오기 완료 · ${(data.elements || []).join(',')}`, 'success');

@@ -498,15 +498,15 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         const refAspect = typeof req.body.refAspect === 'string' && /^\d{1,2}:\d{1,2}$/.test(req.body.refAspect) ? req.body.refAspect : '';
 
         // ① 참고 사진: 고른 요소의 레시피만 (얼굴 생김새는 절대 쓰지 않음)
-        const keys = picked.filter(e => e !== 'makeup');
-        const refSystem = [
+        // 한 번에 너무 많이 물으면 모델이 일부만 답함(메이크업만 오고 헤어·의상 누락) → 메이크업 따로, 나머지 따로, 빠진 건 한 번 더
+        const refSystemFor = (sel, wantFraming, wantBody) => { const keys = sel.filter(e => e !== 'makeup'); return [
             'You extract transferable style recipes from a reference photo. You must NOT describe the identity of any person:',
             picked.includes('features')
                 ? 'no name, identity, age, ethnicity, skin, face outline. Eye, eyelid, eyebrow, nose and lip SHAPES may be described ONLY inside the "features" recipe; every other recipe must not mention them.'
                 : 'no face shape, eye shape, eyelids, nose, lips anatomy, skin features, age or ethnicity. Only what can be applied to someone else.',
             'Separate makeup effects from natural features, and garment shape from the wearer body.',
-            'Return ONLY JSON with these keys: ' + [...keys.map(e => `"${e}": string`), ...(picked.includes('makeup') ? ['"makeup": object (below)'] : []),
-                ...(framing === 'reference' ? ['"framing": string'] : []), ...(body === 'reference' ? ['"body": string'] : [])].join(', '),
+            'Return ONLY JSON with ALL of these keys (never skip one): ' + [...keys.map(e => `"${e}": string`), ...(sel.includes('makeup') ? ['"makeup": object (below)'] : []),
+                ...(wantFraming ? ['"framing": string'] : []), ...(wantBody ? ['"body": string'] : [])].join(', '),
             ...(() => {
                 const other = { background: 'the background or setting (its color, darkness or objects)', hair: 'the hairstyle', outfit: 'the clothing', makeup: 'the makeup', lighting: 'the light direction', color: 'the overall color grading' };
                 const off = Object.keys(other).filter(k => !picked.includes(k)).map(k => other[k]);
@@ -515,19 +515,19 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             'Describe only details you can directly see. No vague aesthetic words (elegant, stylish, chic). Do not invent details that are hidden or cropped; if a detail is unclear, add "(uncertain)".',
             'Left and right ALWAYS mean the VIEWER\'s left and right in the image.',
             ...keys.filter(e => e !== 'custom').map(e => `- ${e}: describe ${REF_ELEMENTS[e].recipe} 2-5 precise English sentences with exact colors, shapes, positions and proportions.`),
-            ...(picked.includes('makeup') ? [
+            ...(sel.includes('makeup') ? [
                 '- makeup: an object with these keys, each an object of short string fields (use "none" when absent): ' +
                 MAKEUP_PARTS.map(([k, , f]) => `"${k}" {${f}}`).join('; ') + '. Describe products, colors and placement only, never eye shape, eyelid type or lip anatomy.'
             ] : []),
-            ...(framing === 'reference' ? ['- framing: shot type (close-up / head-and-shoulders / chest-up / waist-up), where the head sits in the frame, how much of the body is visible, camera height and angle, head tilt. 1-3 sentences.'] : []),
-            ...(body === 'reference' ? ['- body: overall build and silhouette only (shoulder width relative to the head, waist, overall slim / average / broad build, posture). 1-2 sentences. Never describe chest or breasts.'] : []),
-            ...(picked.includes('custom') ? [
+            ...(wantFraming ? ['- framing: shot type (close-up / head-and-shoulders / chest-up / waist-up), where the head sits in the frame, how much of the body is visible, camera height and angle, head tilt. 1-3 sentences.'] : []),
+            ...(wantBody ? ['- body: overall build and silhouette only (shoulder width relative to the head, waist, overall slim / average / broad build, posture). 1-2 sentences. Never describe chest or breasts.'] : []),
+            ...(sel.includes('custom') ? [
                 `- custom: the user wants to take this from the reference photo (written by the user, may be Korean): "${custom}".`,
                 '  Find that thing in the reference photo and describe it in English so it can be added to another photo: what it is, size relative to the frame, colors, materials/fur/markings, shape, pose or angle. If the user also wrote where to put it (e.g. "왼쪽에" = on the left), end with "Place it: <position in English>".',
                 '  If it is a person, describe only clothing, pose and general look (no face or identity).',
                 '  If that thing is NOT visible in the reference photo, return an empty string for custom.'
             ] : [])
-        ].join('\n');
+        ].join('\n'); };
         // ② 기준 사진: 지킬 특징만 (바꿀 요소는 목록에서 뺌) + 지금 화장 상태
         const keepAreas = ['face', 'hair', 'outfit', 'pose', 'background', 'lighting'].filter(a => !picked.includes(a));
         const replaced = ['hair', 'outfit', 'makeup', 'background', 'lighting'].filter(e => picked.includes(e));
@@ -547,10 +547,28 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             picked.includes('makeup') ? 'For a person describe the face structure only, not the current makeup.' : ''
         ].join('\n');
 
-        const [refJ, baseJ] = await Promise.all([
-            groqVisionJSON(refSystem, reference, 'Extract only the requested recipes as JSON.'),
+        const others = picked.filter(e => e !== 'makeup');
+        const wantF = framing === 'reference', wantB = body === 'reference';
+        const ask = (sel, f, b) => groqVisionJSON(refSystemFor(sel, f, b), reference, 'Extract only the requested recipes as JSON.');
+        const [mkJ, otJ, baseJ] = await Promise.all([
+            picked.includes('makeup') ? ask(['makeup'], false, false).catch(() => ({})) : {},
+            (others.length || wantF || wantB) ? ask(others, wantF, wantB).catch(() => ({})) : {},
             groqVisionJSON(baseSystem, base, 'List what must be preserved as JSON.')
         ]);
+        // 객체로 답해도 글로 펴서 받음 ({"color": "...", "length": "..."} → "color ...; length ...")
+        const flat = (v) => typeof v === 'string' ? v.trim()
+            : v && typeof v === 'object' ? Object.entries(v).filter(([, x]) => typeof x === 'string' || typeof x === 'number').map(([k, x]) => `${k.replace(/_/g, ' ')}: ${cleanVal(x)}`).join('; ') : '';
+        const refJ = { ...otJ, makeup: mkJ.makeup };
+        for (const k of [...others, 'framing', 'body']) refJ[k] = flat(refJ[k]);
+        const missing = [...others.filter(e => !refJ[e]), ...(wantF && !refJ.framing ? ['framing'] : []), ...(wantB && !refJ.body ? ['body'] : [])];
+        if (missing.length) {   // 빠진 것만 한 번 더
+            const again = await ask(missing.filter(e => e !== 'framing' && e !== 'body'), missing.includes('framing'), missing.includes('body')).catch(() => ({}));
+            for (const k of missing) if (flat(again[k])) refJ[k] = flat(again[k]);
+        }
+        if (picked.includes('makeup') && !makeupLines(refJ.makeup).length) {
+            const again = await ask(['makeup'], false, false).catch(() => ({}));
+            refJ.makeup = again.makeup;
+        }
         // 바꾸기로 한 요소가 '지킬 목록'에 섞이면 서로 부딪힘 → 서버에서 한 번 더 거름
         const CLASH = {
             hair: /\b(hair|bangs?|fringe|parting|ponytail|braid|bun)\b/i,
@@ -636,7 +654,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             '',
             'FRAMING:',
             framing === 'reference'
-                ? `Recompose to match the reference framing${framingText ? `: ${framingText}` : ''}${refAspect ? ` Output aspect ratio ${refAspect}.` : ''} Keep the subject's own face and head proportions.`
+                ? `Recompose to match the reference photo's framing${framingText ? `: ${framingText.replace(/[.\s]*$/, '')}` : ''}.${refAspect ? ` Output aspect ratio ${refAspect}.` : ''} Keep the subject's own face and head proportions.`
                 : 'Keep the source image dimensions, aspect ratio, crop, camera distance, angle, head position and head scale. Do not zoom, crop or extend the canvas.',
             ...(person ? ['', 'BODY:',
                 body === 'reference'
@@ -644,12 +662,15 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                     : 'Keep the source body proportions, shoulder width, neck and build. Fit clothing to the existing body without changing its shape.'] : []),
             '',
             person
-                ? 'PRIORITY: 1) the source person\'s facial identity and anatomy, 2) expression, pose, framing and lighting as set above, 3) accurate cosmetic colors, placement and finish, 4) hairstyle, 5) clothing and accessories. If any styling conflicts with anatomical preservation, preserve the anatomy and adapt the styling.'
+                ? 'PRIORITY: ' + ['the source person\'s facial identity and anatomy', 'expression, pose, framing and lighting as set above',
+                    ...(recipes.makeup ? ['accurate cosmetic colors, placement and finish'] : []), ...(recipes.hair ? ['hairstyle'] : []), ...(recipes.outfit ? ['clothing and accessories'] : [])]
+                    .map((t, i) => `${i + 1}) ${t}`).join(', ') + '. If any styling conflicts with anatomical preservation, preserve the anatomy and adapt the styling.'
                 : 'Change only what is listed above; do not reshape or replace the main subject and add nothing that is not listed.',
             person ? 'Photorealistic, natural skin microtexture, no beauty filter, no text or watermark.' : 'Photorealistic, no text or watermark.'
         ].join('\n');
         console.log(`[REF_EDIT] ok subject=${subject} makeup=${makeupState} elements=${Object.keys(recipes).join(',')} keep=${keep.length} framing=${framing} body=${body}`);
-        res.json({ prompt, keep, subject, makeupState, elements: Object.keys(recipes), skipped, custom: recipes.custom ? custom : '', missedCustom: missedCustom ? custom : '' });
+        const unread = usable.filter(e => e !== 'custom' && !recipes[e]);
+        res.json({ prompt, keep, subject, makeupState, elements: Object.keys(recipes), skipped, unread, custom: recipes.custom ? custom : '', missedCustom: missedCustom ? custom : '' });
     } catch (err) {
         console.error('[REF_EDIT_FAIL]', err.message);
         res.status(err.status && err.status < 600 ? (err.status === 503 ? 503 : 502) : 500)

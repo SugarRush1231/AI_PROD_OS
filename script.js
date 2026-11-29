@@ -5118,7 +5118,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
       setLabLayer(1, 'done', `지킬 특징 ${data.keep ? data.keep.length : 0}개`);
       setLabLayer(2, 'done', '프롬프트 조립');
       if (UI.optimizedOutput) { stopLoadingAnimation(UI.optimizedOutput); UI.optimizedOutput.innerText = data.prompt; }
-      const names = { makeup: '메이크업', outfit: '옷', hair: '헤어', background: '배경', lighting: '조명', color: '색감', custom: `'${data.custom || ''}'` };
+      const names = { makeup: '메이크업', outfit: '옷', hair: '헤어', features: '이목구비', background: '배경', lighting: '조명', color: '색감', custom: `'${data.custom || ''}'` };
       const subjKo = { person: '사람', animal: '동물', object: '물건', scene: '풍경' }[data.subject] || '';
       const notes = [];
       // 받침에 따라 은/는 (한글이 아니면 '은(는)')

@@ -417,6 +417,7 @@ const REF_ELEMENTS = {
     hair: { ko: '헤어', recipe: 'the HAIRSTYLE only: length, cut, layers, bangs/fringe, parting, volume, texture (straight/wave/curl), color and highlights, styling (tucked, tied, braided). NEVER describe the face.' },
     background: { ko: '배경', recipe: 'the BACKGROUND/SETTING only: location type, objects, materials, depth, time of day, weather, how blurred it is. Ignore all people.' },
     lighting: { ko: '조명', recipe: 'the LIGHTING only: key light direction relative to camera (front/left/right/behind, high/low), softness, contrast, color temperature, rim/back light, practical lights, shadows on the subject.' },
+    features: { ko: '이목구비', recipe: 'the FACIAL FEATURES as shapes only: eye shape and size, eyelid type (single / double / inner double and crease height), outer eye corner angle, eyebrow shape and thickness, nose shape (bridge height, tip, nostril width), lip shape and fullness. NEVER name or identify the person and never mention age, ethnicity, skin, face outline or hair.' },
     color: { ko: '색감', recipe: 'the COLOR GRADING only: overall palette, white balance, saturation, contrast curve, highlights/shadows tint, film-like or clean look.' }
 };
 async function groqVisionJSON(systemPrompt, image, userText) {
@@ -464,7 +465,9 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         // ① 참고 사진: 고른 요소의 레시피만 (얼굴 생김새는 절대 쓰지 않음)
         const refSystem = [
             'You extract transferable style recipes from a reference photo. You must NOT describe the identity of any person:',
-            'no face shape, eye shape, eyelids, nose, lips anatomy, skin features, age, ethnicity or body. Only what can be applied to someone else.',
+            picked.includes('features')
+                ? 'no name, identity, age, ethnicity, skin, face outline or body. Eye, eyelid, eyebrow, nose and lip SHAPES may be described ONLY inside the "features" recipe; every other recipe must not mention them.'
+                : 'no face shape, eye shape, eyelids, nose, lips anatomy, skin features, age, ethnicity or body. Only what can be applied to someone else.',
             'Return ONLY JSON: {' + picked.map(e => `"${e}": string`).join(', ') + '}',
             // 고르지 않은 요소가 다른 레시피에 섞여 들어가면 '지킬 목록'과 부딪힘 (예: 조명 설명 속 '어두운 배경')
             ...(() => {
@@ -487,7 +490,9 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             'First decide what the main subject is: "person", "animal", "object" or "scene" (no clear subject).',
             'Never identify or name a person. Be precise and visual.',
             `Return ONLY JSON: {"subject": "person|animal|object|scene", "keep": [8-14 short English phrases]} covering these areas where they exist: ${keepAreas.join(', ')}.`,
-            'If subject is person, always include for the face: eyelid type (single/double/inner double), eye shape and size, eyebrow shape, nose shape, lip shape and fullness, face shape and jawline, skin tone and texture, distinctive marks (e.g. "monolid eyes with no double eyelid crease", "oval face with soft jawline").',
+            picked.includes('features')
+                ? 'If subject is person, for the face include ONLY: face shape and jawline, forehead and hairline, skin tone and texture, distinctive marks (moles, freckles). Do NOT list eyes, eyelids, eyebrows, nose or lips - those will be replaced.'
+                : 'If subject is person, always include for the face: eyelid type (single/double/inner double), eye shape and size, eyebrow shape, nose shape, lip shape and fullness, face shape and jawline, skin tone and texture, distinctive marks (e.g. "monolid eyes with no double eyelid crease", "oval face with soft jawline").',
             'If subject is animal: species/breed look, fur color and markings, eye color, ear and face shape, body pose.',
             'If subject is object: shape, proportions, materials, colors, labels/logos as printed, position and angle.',
             'If scene: layout, main structures, perspective and camera position.',
@@ -501,7 +506,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         const keep = cleanList(baseJ.keep, 16);
         const subject = ['person', 'animal', 'object', 'scene'].includes(baseJ.subject) ? baseJ.subject : 'person';
         // 기준 사진에 맞지 않는 요소는 뺌 (자전거 사진에 메이크업 등)
-        const FITS = { makeup: ['person'], hair: ['person'], outfit: ['person', 'animal'] };
+        const FITS = { makeup: ['person'], hair: ['person'], features: ['person'], outfit: ['person', 'animal'] };
         const skipped = picked.filter(e => FITS[e] && !FITS[e].includes(subject));
         const usable = picked.filter(e => !skipped.includes(e));
         const SUBJ_KO = { person: '사람', animal: '동물', object: '물건', scene: '풍경' };
@@ -536,7 +541,9 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             ...Object.entries(recipes).filter(([e]) => e !== 'custom').map(([e, r]) => `- ${e[0].toUpperCase() + e.slice(1)}: ${r}`),
             ...(recipes.custom ? [`- Add to the photo: ${recipes.custom.replace(/[.\s]*$/, '.')} Blend it naturally with the photo's perspective, scale and lighting.`] : []),
             '',
-            subject === 'person'
+            subject === 'person' && recipes.features
+                ? 'Rules: change the eyes, eyelids, eyebrows, nose and lips exactly as described under Features, blended naturally into this face. Keep the face shape, jawline, skin tone and texture, hairline and head proportions of the provided photo. Photorealistic, natural skin texture, no text or watermark.'
+                : subject === 'person'
                 ? 'Rules: do not alter eyelids, eye shape, face shape, nose, lips anatomy or skin texture. Do not add double eyelids. Do not copy any other person\'s facial features. Photorealistic, natural skin texture, no text or watermark.'
                 : 'Rules: change only what is listed above; do not reshape or replace the main subject and add nothing that is not listed. Photorealistic, no text or watermark.'
         ].join('\n');

@@ -4878,28 +4878,17 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   // 진행·결과 안내 칸 (01 바로 아래): 사용자가 지금 무슨 일이 일어나는지 알 수 있게
   const statusBox = document.getElementById('img2prompt-status');
   const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  // 진행 표시: 막대 하나 + 안내 + %. 응답 전까지는 90%까지 천천히 차오르고, 끝나면 100%
-  let tick = null, pct = 0;
-  const STAGES = [[0, '사진 읽는 중'], [35, '프롬프트 쓰는 중'], [70, '설정 채우는 중']];
+  // 진행 표시: 실제 진행률을 알 수 없으므로 %는 쓰지 않고, 계속 흐르는 막대(진행 중)만 보여준다
   const paint = (text, state) => {
     if (!statusBox) return;
     statusBox.className = `img2prompt-status ${state || ''}`;
-    statusBox.innerHTML = `<div class="i2p-line"><span>${esc(text)}</span><span class="i2p-pct">${Math.round(pct)}%</span></div>
-      <div class="i2p-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div>`;
+    statusBox.innerHTML = `<div class="i2p-line"><span>${esc(text)}</span></div>
+      <div class="i2p-bar"${state ? '' : ' role="progressbar" aria-label="사진 분석 중"'}><i></i></div>`;
     statusBox.hidden = false;
   };
-  function showProgress() {
-    clearInterval(tick); pct = 3;
-    const stage = () => STAGES.filter(s => pct >= s[0]).pop()[1];
-    paint(`사진 분석 중 · ${stage()}…`);
-    tick = setInterval(() => { pct += (90 - pct) * 0.08; paint(`사진 분석 중 · ${stage()}…`); }, 400);
-  }
-  function showResult(changes) {
-    clearInterval(tick); pct = 100;
-    paint(`완료 · 프롬프트와 설정 ${changes.length}개를 채웠어요`, 'is-done');
-  }
+  function showProgress() { paint('사진 분석 중… 보통 5~15초 걸려요', 'is-busy'); }
+  function showResult(changes) { paint(`완료 · 프롬프트와 설정 ${changes.length}개를 채웠어요`, 'is-done'); }
   function showError(msg) {
-    clearInterval(tick);
     paint(`분석 실패 · ${msg}`, 'is-error');
     statusBox?.insertAdjacentHTML('beforeend', '<button type="button" class="i2p-retry" data-i2p="retry">다시 시도</button>');
   }

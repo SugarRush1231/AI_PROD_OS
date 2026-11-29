@@ -199,13 +199,15 @@ html body.app-view .app-navigation a:focus-visible { outline-color: var(--accent
 .layer.active { background: var(--raised) !important; }
 
 
-/* 이미지로 시작: 진행 막대 하나 + 안내 + % */
+/* 이미지로 시작: 진행 막대(진행 중엔 흐르기만, % 없음) */
 .img2prompt-status { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; font-size: .8125rem; color: var(--fg-dim); max-width: 560px; }
 .img2prompt-status[hidden] { display: none; }
 .i2p-line { display: flex; justify-content: space-between; gap: 12px; }
-.i2p-pct { font-variant-numeric: tabular-nums; color: var(--fg-muted); }
 .i2p-bar { height: 4px; border-radius: 2px; background: var(--border-strong); overflow: hidden; }
-.i2p-bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; transition: width .4s var(--ease); }
+.i2p-bar i { display: block; height: 100%; width: 100%; background: var(--accent); border-radius: 2px; }
+.img2prompt-status.is-busy .i2p-bar i { width: 35%; animation: i2p-flow 1.4s var(--ease) infinite; }
+@keyframes i2p-flow { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@media (prefers-reduced-motion: reduce) { .img2prompt-status.is-busy .i2p-bar i { animation-duration: 3s; } }
 .img2prompt-status.is-done { color: var(--fg); }
 .img2prompt-status.is-done .i2p-bar i { background: var(--ok-fg); }
 .img2prompt-status.is-error { color: var(--err-fg); }

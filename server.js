@@ -457,6 +457,12 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             'You extract transferable style recipes from a reference photo. You must NOT describe the identity of any person:',
             'no face shape, eye shape, eyelids, nose, lips anatomy, skin features, age, ethnicity or body. Only what can be applied to someone else.',
             'Return ONLY JSON: {' + picked.map(e => `"${e}": string`).join(', ') + '}',
+            // 고르지 않은 요소가 다른 레시피에 섞여 들어가면 '지킬 목록'과 부딪힘 (예: 조명 설명 속 '어두운 배경')
+            ...(() => {
+                const other = { background: 'the background or setting (its color, darkness or objects)', hair: 'the hairstyle', outfit: 'the clothing', makeup: 'the makeup', lighting: 'the light direction', color: 'the overall color grading' };
+                const off = Object.keys(other).filter(k => !picked.includes(k)).map(k => other[k]);
+                return off.length ? [`Each recipe describes ONLY its own element. Never mention ${off.join(', ')} - those stay as in the other photo.`] : [];
+            })(),
             ...picked.filter(e => e !== 'custom').map(e => `- ${e}: describe ${REF_ELEMENTS[e].recipe} 1-3 concise English sentences, concrete colors and placements.`),
             ...(picked.includes('custom') ? [
                 `- custom: the user wants to take this from the reference photo (written by the user, may be Korean): "${custom}".`,

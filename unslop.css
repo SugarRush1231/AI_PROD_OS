@@ -245,3 +245,6 @@ html body.app-view .app-navigation a:focus-visible { outline-color: var(--accent
 .refedit-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .refedit-run:disabled { opacity: .45; cursor: not-allowed; }
 @media (max-width: 600px) { .refedit-slot { height: 112px; } .refedit-arrow { display: none; } }
+.img2prompt-btn.is-on { border-color: var(--accent) !important; }
+.img2prompt-btn:disabled { opacity: .45; cursor: not-allowed; }
+.img2prompt-hint[hidden] { display: none; }

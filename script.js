@@ -4841,7 +4841,10 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     const files = Array.from(e.dataTransfer.files || []).filter(f => /^image\//.test(f.type));
     if (!files.length) { alert('이미지 파일(JPG·PNG·WEBP)만 넣을 수 있습니다.'); return; }
     if (zone.id === 'video-studio') { readVideoRefFiles(files); return; }
-    if (zone.id === 'prompt-lab') { if (window.Img2Prompt) window.Img2Prompt.run(files[0]); return; }
+    if (zone.id === 'prompt-lab') {
+      if (window.RefEdit && window.RefEdit.isOpen()) { window.RefEdit.drop(files[0]); return; }
+      if (window.Img2Prompt) window.Img2Prompt.run(files[0]); return;
+    }
     const input = document.getElementById('image-file-input');
     if (!input) return;
     const dt = new DataTransfer();
@@ -5023,9 +5026,16 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   const picked = () => Array.from(panel.querySelectorAll('.refedit-chip[aria-pressed="true"]')).map(b => b.dataset.el);
   const sync = () => { runBtn.disabled = busy || !imgs.base || !imgs.reference || !picked().length; };
 
+  // 요소 가져오기를 여는 동안엔 '이미지로 시작'을 꺼서 두 기능이 섞이지 않게
+  const i2pBtn = document.getElementById('img2prompt-btn');
+  const i2pHint = document.querySelector('.img2prompt-bar > .img2prompt-hint');
   toggle.addEventListener('click', () => {
     panel.hidden = !panel.hidden;
-    toggle.setAttribute('aria-expanded', String(!panel.hidden));
+    const open = !panel.hidden;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.classList.toggle('is-on', open);
+    if (i2pBtn) { i2pBtn.disabled = open; i2pBtn.title = open ? '요소 가져오기를 닫으면 쓸 수 있어요' : ''; }
+    if (i2pHint) i2pHint.hidden = open;
   });
   panel.querySelectorAll('.refedit-chip').forEach(chip => chip.addEventListener('click', () => {
     chip.setAttribute('aria-pressed', chip.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
@@ -5062,6 +5072,11 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     });
   });
   input.addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) setSlot(target, f); });
+  // 패널이 열려 있을 때 칸 밖(02 영역 등)에 떨어뜨린 사진은 빈 칸부터 채움
+  window.RefEdit = {
+    isOpen: () => !panel.hidden,
+    drop: (file) => setSlot(!imgs.base ? 'base' : !imgs.reference ? 'reference' : 'reference', file)
+  };
 
   runBtn.addEventListener('click', async () => {
     if (runBtn.disabled) return;

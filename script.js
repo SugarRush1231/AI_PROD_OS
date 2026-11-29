@@ -803,13 +803,14 @@ MyPresets.render();
 // --- CORE SYSTEM HEALTH CHECK ---
 async function fetchServerStatus() {
   try {
+    // API 레이턴시: 바로 응답하는 /api/ping 왕복 시간 (예전엔 /api/status가 외부 서비스 확인까지 기다려서 부풀려졌음)
     const startTime = performance.now();
+    await fetch('/api/ping', { cache: 'no-store', credentials: 'omit' });   // 쿠키 없이 → 세션 DB 조회도 안 거침
+    const latency = Math.round(performance.now() - startTime);
     const res = await fetch('/api/status');
     const data = await res.json();
-    const endTime = performance.now();
 
     // API 레이턴시 실시간 반영 (ms) + 상태별 색상
-    const latency = Math.round(endTime - startTime);
     if (UI.statLatency) {
       UI.statLatency.innerText = `${latency}ms`;
       const trend = UI.statLatencyTrend;

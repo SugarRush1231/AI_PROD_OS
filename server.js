@@ -214,6 +214,10 @@ app.get('/api/me', generalApiLimiter, (req, res) => {
         csrfToken: req.user ? csrfToken(req) : null, mediaLibraryEnabled: Boolean(req.user && archive.enabled) });
 });
 
+// 응답 속도 측정용: DB·외부 서비스를 거치지 않고 바로 응답 (화면의 API LATENCY)
+const pingLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, keyGenerator: clientKey, standardHeaders: 'draft-7', legacyHeaders: false });
+app.get('/api/ping', pingLimiter, (req, res) => { res.set('Cache-Control', 'no-store'); res.sendStatus(204); });
+
 // 4. 교차 출처 및 파싱 제한
 const corsOptions = {
     origin: process.env.ALLOWED_ORIGIN || 'http://localhost:3000',

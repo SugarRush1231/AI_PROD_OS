@@ -4878,44 +4878,34 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   // 진행·결과 안내 칸 (01 바로 아래): 사용자가 지금 무슨 일이 일어나는지 알 수 있게
   const statusBox = document.getElementById('img2prompt-status');
   const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const STEPS = ['사진 읽는 중', '프롬프트 작성 중', '설정 채우는 중'];
-  let stepTimer = null;
-  function showProgress() {
+  // 진행 표시: 막대 하나 + 안내 + %. 응답 전까지는 90%까지 천천히 차오르고, 끝나면 100%
+  let tick = null, pct = 0;
+  const STAGES = [[0, '사진 읽는 중'], [35, '프롬프트 쓰는 중'], [70, '설정 채우는 중']];
+  const paint = (text, state) => {
     if (!statusBox) return;
-    let i = 0;
-    const paint = () => {
-      statusBox.innerHTML = `<div class="i2p-row"><span class="i2p-spin" aria-hidden="true"></span><b>사진 분석 중</b><span class="i2p-muted">· ${STEPS[i]}… 보통 5~15초</span></div>
-        <ol class="i2p-steps">${STEPS.map((s, k) => `<li class="${k < i ? 'done' : k === i ? 'now' : ''}">${s}</li>`).join('')}</ol>`;
-    };
-    paint(); statusBox.hidden = false; statusBox.className = 'img2prompt-status is-busy';
-    clearInterval(stepTimer);
-    stepTimer = setInterval(() => { if (i < STEPS.length - 1) { i++; paint(); } }, 4000);
+    statusBox.className = `img2prompt-status ${state || ''}`;
+    statusBox.innerHTML = `<div class="i2p-line"><span>${esc(text)}</span><span class="i2p-pct">${Math.round(pct)}%</span></div>
+      <div class="i2p-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div>`;
+    statusBox.hidden = false;
+  };
+  function showProgress() {
+    clearInterval(tick); pct = 3;
+    const stage = () => STAGES.filter(s => pct >= s[0]).pop()[1];
+    paint(`사진 분석 중 · ${stage()}…`);
+    tick = setInterval(() => { pct += (90 - pct) * 0.08; paint(`사진 분석 중 · ${stage()}…`); }, 400);
   }
   function showResult(changes) {
-    clearInterval(stepTimer);
-    if (!statusBox) return;
-    statusBox.className = 'img2prompt-status is-done';
-    statusBox.innerHTML = `<div class="i2p-row"><b>사진을 읽어 설정 ${changes.length}개를 채웠어요</b><span class="i2p-muted">· 바뀐 칸은 잠깐 표시돼요. 01 문장을 고쳐 다른 인물에게 적용할 수 있어요</span></div>
-      <div class="i2p-chips">${changes.slice(0, 12).map(c => `<span class="i2p-chip"><em>${esc(c.k)}</em> ${esc(c.v)}</span>`).join('')}</div>
-      <div class="i2p-actions">
-        <button type="button" class="btn-copy" data-i2p="view">만든 프롬프트 보기 ↓</button>
-        <button type="button" class="btn-copy" data-i2p="studio">이 프롬프트로 이미지 생성 →</button>
-      </div>`;
-    statusBox.hidden = false;
+    clearInterval(tick); pct = 100;
+    paint(`완료 · 프롬프트와 설정 ${changes.length}개를 채웠어요`, 'is-done');
   }
   function showError(msg) {
-    clearInterval(stepTimer);
-    if (!statusBox) return;
-    statusBox.className = 'img2prompt-status is-error';
-    statusBox.innerHTML = `<div class="i2p-row"><b>사진을 분석하지 못했어요</b><span class="i2p-muted">· ${esc(msg)}</span></div>
-      <div class="i2p-actions"><button type="button" class="btn-copy" data-i2p="retry">다시 시도</button></div>`;
-    statusBox.hidden = false;
+    clearInterval(tick);
+    paint(`분석 실패 · ${msg}`, 'is-error');
+    statusBox?.insertAdjacentHTML('beforeend', '<button type="button" class="i2p-retry" data-i2p="retry">다시 시도</button>');
   }
   let lastFile = null;
   statusBox?.addEventListener('click', (e) => {
     const act = e.target.closest('[data-i2p]')?.dataset.i2p;
-    if (act === 'view') UI.optimizedOutput?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    if (act === 'studio') document.getElementById('send-to-studio-btn')?.click();
     if (act === 'retry' && lastFile) run(lastFile);
   });
   const flash = (el) => { const g = el && (el.closest('.param-group') || el); if (!g) return; g.classList.remove('i2p-changed'); void g.offsetWidth; g.classList.add('i2p-changed'); setTimeout(() => g.classList.remove('i2p-changed'), 2600); };

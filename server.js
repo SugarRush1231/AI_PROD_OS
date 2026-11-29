@@ -477,9 +477,9 @@ function makeupLines(m) {
         if (!v) continue;
         if (typeof v === 'string') { if (v.trim() && !/^none\.?$/i.test(v.trim())) out.push(`- ${label}: ${cleanVal(v)}`); continue; }
         if (typeof v !== 'object') continue;
-        const parts = Object.entries(v).filter(([k, x]) => /^[a-z_]{2,30}$/.test(k) && (typeof x === 'string' || typeof x === 'number') && String(x).trim())
+        const parts = Object.entries(v).filter(([k, x]) => /^[a-z_]{2,30}$/.test(k) && (typeof x === 'string' || typeof x === 'number') && String(x).trim() && !/^(none|n\/a|-)\.?$/i.test(String(x).trim()))
             .slice(0, 8).map(([k, x]) => `${k.replace(/_/g, ' ')} ${cleanVal(x)}`);
-        if (parts.length && !parts.every(p => /\bnone\b/i.test(p))) out.push(`- ${label}: ${parts.join('; ')}.`);
+        if (parts.length) out.push(`- ${label}: ${parts.join('; ')}.`);
     }
     return out;
 }

@@ -463,18 +463,41 @@ const MAKEUP_PARTS = [
     ['eyeliner', 'Eyeliner', 'color, thickness, extension (none / short horizontal / winged), placement (lash roots, tightline)'],
     ['mascara', 'Mascara', 'color, volume, length enhancement, curl'],
     ['blush', 'Blush', 'color, pigmentation, placement'],
-    ['lipstick', 'Lips', 'color by precise name (e.g. clear rose red, muted brick), saturation, opacity, finish (matte / velvet / satin / gloss), edge (sharp / softly diffused), gradient']
+    ['lipstick', 'Lips', 'hue family first (blue-red / rose-red / pink / coral / orange-red / brick / berry / nude), then precise color name, saturation, opacity, finish (matte / velvet / satin / gloss), edge (sharp / softly diffused), gradient']
+];
+// 헤어·의상도 칸을 나눠서 묻는다: 문장 한 덩어리로 받으면 '양쪽 다 앞으로', '얇은 끈', '작은 펜던트'처럼 뭉뚱그림
+const HAIR_PARTS = [
+    ['color', 'Color', 'precise color (e.g. jet black, dark brown, ash brown)'],
+    ['length', 'Length', 'chin / shoulder / collarbone / chest / below chest / waist'],
+    ['part', 'Part', 'center / left / right / none, and how sharp'],
+    ['bangs', 'Bangs', 'none / straight / curtain / side-swept / face-framing strands'],
+    ['viewer_left_side', "Viewer's left side", "where the hair on the VIEWER'S LEFT falls: in front of the shoulder / behind the shoulder / tucked behind the ear, and how much of the cheek it covers"],
+    ['viewer_right_side', "Viewer's right side", "the same for the VIEWER'S RIGHT side; say if it differs from the left"],
+    ['texture', 'Texture', 'pin-straight / straight / wavy / curly, smooth or frizzy'],
+    ['volume_shine', 'Volume and shine', 'root volume (flat / natural / lifted) and shine (matte / natural / glossy)']
+];
+const OUTFIT_PARTS = [
+    ['garment', 'Garment', 'type (camisole, slip top, bra top, t-shirt, blouse, dress...) and color'],
+    ['fabric', 'Fabric', 'material look and finish (matte / satin / knit / lace / sheer)'],
+    ['straps', 'Straps', 'none / spaghetti (very thin) / thin / medium (about a finger wide) / wide; single or double'],
+    ['neckline', 'Neckline', 'scoop / cowl-draped / V / square / sweetheart / straight / halter, and how low'],
+    ['neckline_detail', 'Neckline detail', 'folds, gathers, twist, lace trim, or "none"'],
+    ['fit', 'Fit', 'tight / fitted / relaxed / loose'],
+    ['necklace', 'Necklace', 'chain thickness and color, length (choker / collarbone / mid-chest / long), pendant SHAPE (flower, heart, bar, drop, geometric...), pendant size, or "none"'],
+    ['earrings', 'Earrings', 'type, material, size, or "none" if not visible'],
+    ['other_accessories', 'Other accessories', 'bracelet, rings, bag, glasses, hair clips, or "none"']
 ];
 const BODY_RX = /\b(body|build|shoulders?|chest|waist|torso|slim|broad|physique|neck)\b/i;
 const FRAME_RX = /\b(framing|framed|crop(ped)?|close-?up|camera|angle|centered|composition|head-and-shoulders|selfie)\b/i;
 const cleanVal = (v) => String(v).replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
-function makeupLines(m) {
+function partLines(m, PARTS) {
     if (typeof m === 'string') return m.trim() ? [m.trim().slice(0, 1100)] : [];
     if (!m || typeof m !== 'object') return [];
     const out = [];
-    for (const [key, label] of MAKEUP_PARTS) {
+    for (const [key, label] of PARTS) {
         const v = m[key];
         if (!v) continue;
+        if (key === 'bangs' && typeof v === 'string' && /^none\.?$/i.test(v.trim())) { out.push('- Bangs: none (forehead fully exposed, no fringe).'); continue; }   // '앞머리 없음'은 지워야 할 정보
         if (typeof v === 'string') { if (v.trim() && !/^none\.?$/i.test(v.trim())) out.push(`- ${label}: ${cleanVal(v)}`); continue; }
         if (typeof v !== 'object') continue;
         const parts = Object.entries(v).filter(([k, x]) => /^[a-z_]{2,30}$/.test(k) && (typeof x === 'string' || typeof x === 'number') && String(x).trim() && !/^(none|n\/a|-)\.?$/i.test(String(x).trim()))
@@ -483,6 +506,7 @@ function makeupLines(m) {
     }
     return out;
 }
+const makeupLines = (m) => partLines(m, MAKEUP_PARTS);
 
 app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, generationQuota, async (req, res) => {
     try {
@@ -505,7 +529,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 ? 'no name, identity, age, ethnicity, skin, face outline. Eye, eyelid, eyebrow, nose and lip SHAPES may be described ONLY inside the "features" recipe; every other recipe must not mention them.'
                 : 'no face shape, eye shape, eyelids, nose, lips anatomy, skin features, age or ethnicity. Only what can be applied to someone else.',
             'Separate makeup effects from natural features, and garment shape from the wearer body.',
-            'Return ONLY JSON with ALL of these keys (never skip one): ' + [...keys.map(e => `"${e}": string`), ...(sel.includes('makeup') ? ['"makeup": object (below)'] : []),
+            'Return ONLY JSON with ALL of these keys (never skip one): ' + [...keys.map(e => ['hair', 'outfit'].includes(e) ? `"${e}": object (below)` : `"${e}": string`), ...(sel.includes('makeup') ? ['"makeup": object (below)'] : []),
                 ...(wantFraming ? ['"framing": string'] : []), ...(wantBody ? ['"body": string'] : [])].join(', '),
             ...(() => {
                 const other = { background: 'the background or setting (its color, darkness or objects)', hair: 'the hairstyle', outfit: 'the clothing', makeup: 'the makeup', lighting: 'the light direction', color: 'the overall color grading' };
@@ -514,7 +538,9 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             })(),
             'Describe only details you can directly see. No vague aesthetic words (elegant, stylish, chic). Do not invent details that are hidden or cropped; if a detail is unclear, add "(uncertain)".',
             'Left and right ALWAYS mean the VIEWER\'s left and right in the image.',
-            ...keys.filter(e => e !== 'custom').map(e => `- ${e}: describe ${REF_ELEMENTS[e].recipe} 2-5 precise English sentences with exact colors, shapes, positions and proportions.`),
+            ...keys.filter(e => e !== 'custom' && e !== 'hair' && e !== 'outfit').map(e => `- ${e}: describe ${REF_ELEMENTS[e].recipe} 2-5 precise English sentences with exact colors, shapes, positions and proportions.`),
+            ...(keys.includes('hair') ? ['- hair: an object with these keys, each a short precise string: ' + HAIR_PARTS.map(([k, , f]) => `"${k}" (${f})`).join('; ') + '. Look at each side separately; do not assume symmetry.'] : []),
+            ...(keys.includes('outfit') ? ['- outfit: an object with these keys, each a short precise string: ' + OUTFIT_PARTS.map(([k, , f]) => `"${k}" (${f})`).join('; ') + '. Pick the closest option for each; describe the garment, never the wearer body.'] : []),
             ...(sel.includes('makeup') ? [
                 '- makeup: an object with these keys, each an object of short string fields (use "none" when absent): ' +
                 MAKEUP_PARTS.map(([k, , f]) => `"${k}" {${f}}`).join('; ') + '. Describe products, colors and placement only, never eye shape, eyelid type or lip anatomy.'
@@ -559,11 +585,13 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         const flat = (v) => typeof v === 'string' ? v.trim()
             : v && typeof v === 'object' ? Object.entries(v).filter(([, x]) => typeof x === 'string' || typeof x === 'number').map(([k, x]) => `${k.replace(/_/g, ' ')}: ${cleanVal(x)}`).join('; ') : '';
         const refJ = { ...otJ, makeup: mkJ.makeup };
-        for (const k of [...others, 'framing', 'body']) refJ[k] = flat(refJ[k]);
+        const structured = { hair: HAIR_PARTS, outfit: OUTFIT_PARTS };
+        const toText = (k, v) => structured[k] ? partLines(v, structured[k]).join('\n') : flat(v);
+        for (const k of [...others, 'framing', 'body']) refJ[k] = toText(k, refJ[k]);
         const missing = [...others.filter(e => !refJ[e]), ...(wantF && !refJ.framing ? ['framing'] : []), ...(wantB && !refJ.body ? ['body'] : [])];
         if (missing.length) {   // 빠진 것만 한 번 더
             const again = await ask(missing.filter(e => e !== 'framing' && e !== 'body'), missing.includes('framing'), missing.includes('body')).catch(() => ({}));
-            for (const k of missing) if (flat(again[k])) refJ[k] = flat(again[k]);
+            for (const k of missing) if (toText(k, again[k])) refJ[k] = toText(k, again[k]);
         }
         if (picked.includes('makeup') && !makeupLines(refJ.makeup).length) {
             const again = await ask(['makeup'], false, false).catch(() => ({}));

@@ -220,3 +220,28 @@ html body.app-view .app-navigation a:focus-visible { outline-color: var(--accent
 /* 이미지·영상 생성 상태 문구 앞 돌아가는 표시 (진행률 숫자 없이 실제 상태 글자만) */
 .gen-status { display: inline-flex; align-items: center; gap: 8px; }
 .gen-status::before { content: ''; width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid var(--border-strong); border-top-color: var(--accent); animation: i2p-spin .8s linear infinite; }
+
+
+/* 요소 가져오기: 기준 사진 + 참고 사진 → 고른 요소만 옮기는 편집 프롬프트 */
+.refedit-panel { margin-top: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--raised); display: flex; flex-direction: column; gap: 16px; }
+.refedit-panel[hidden] { display: none; }
+.refedit-slots { display: flex; align-items: center; gap: 12px; }
+.refedit-slot { position: relative; flex: 1; min-width: 0; height: 140px; border: 1px dashed var(--border-strong); border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; cursor: pointer; overflow: hidden; text-align: center; padding: 8px; transition: border-color .2s var(--ease); }
+.refedit-slot:hover, .refedit-slot:focus-visible, .refedit-slot.is-over { border-color: var(--accent); outline: none; }
+.refedit-slot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.refedit-slot.has-img { border-style: solid; }
+.refedit-slot.has-img .refedit-slot-title { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 6px; background: rgba(0,0,0,.6); color: #fff; font-size: .75rem; }
+.refedit-slot.has-img .refedit-slot-sub { display: none; }
+.refedit-slot-title { font-size: .875rem; color: var(--fg); font-weight: 500; }
+.refedit-slot-sub { font-size: .75rem; color: var(--fg-muted); }
+.refedit-x { z-index: 1; }
+.refedit-x[hidden] { display: none; }
+.refedit-arrow { flex: none; color: var(--fg-muted); }
+.refedit-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.refedit-chip { all: unset; cursor: pointer; height: 32px; padding: 0 12px; display: inline-flex; align-items: center; border-radius: 8px; border: 1px solid var(--border-strong); font-size: .8125rem; color: var(--fg-dim); transition: border-color .2s var(--ease), color .2s var(--ease); }
+.refedit-chip:hover { color: var(--fg); }
+.refedit-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.refedit-chip[aria-pressed="true"] { border-color: var(--accent); color: var(--fg); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.refedit-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.refedit-run:disabled { opacity: .45; cursor: not-allowed; }
+@media (max-width: 600px) { .refedit-slot { height: 112px; } .refedit-arrow { display: none; } }

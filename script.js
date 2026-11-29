@@ -4998,3 +4998,100 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   });
   window.Img2Prompt = { run };
 })();
+
+
+// ===== 🎯 요소 가져오기: 기준 사진은 그대로, 참고 사진에서 고른 요소만 옮기는 편집 프롬프트 =====
+(() => {
+  const panel = document.getElementById('refedit-panel');
+  const toggle = document.getElementById('refedit-toggle');
+  const input = document.getElementById('refedit-file');
+  const runBtn = document.getElementById('refedit-run');
+  if (!panel || !toggle || !input || !runBtn) return;
+  const imgs = { base: null, reference: null };
+  let target = 'base', busy = false;
+  const statusBox = document.getElementById('img2prompt-status');
+  const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const paint = (kind, html) => {
+    if (!statusBox) return;
+    const icon = kind === 'busy' ? '<span class="i2p-spin" aria-hidden="true"></span>'
+      : kind === 'done' ? '<svg class="i2p-ico ok" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
+      : '<svg class="i2p-ico err" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>';
+    statusBox.className = `img2prompt-status is-${kind}`;
+    statusBox.innerHTML = `${icon}<span>${html}</span>`;
+    statusBox.hidden = false;
+  };
+  const picked = () => Array.from(panel.querySelectorAll('.refedit-chip[aria-pressed="true"]')).map(b => b.dataset.el);
+  const sync = () => { runBtn.disabled = busy || !imgs.base || !imgs.reference || !picked().length; };
+
+  toggle.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    toggle.setAttribute('aria-expanded', String(!panel.hidden));
+  });
+  panel.querySelectorAll('.refedit-chip').forEach(chip => chip.addEventListener('click', () => {
+    chip.setAttribute('aria-pressed', chip.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+    sync();
+  }));
+
+  async function setSlot(slot, file) {
+    if (!file || !/^image\/(jpeg|png|webp)$/.test(file.type)) { alert('JPG·PNG·WEBP 사진만 넣을 수 있습니다.'); return; }
+    const data = await shrinkImageFile(file, 1024);
+    if (!data) { alert('사진을 열 수 없습니다.'); return; }
+    imgs[slot] = data;
+    const box = panel.querySelector(`.refedit-slot[data-slot="${slot}"]`);
+    const img = box.querySelector('img'); img.src = data; img.hidden = false;
+    box.classList.add('has-img'); box.querySelector('.refedit-x').hidden = false;
+    sync();
+  }
+  panel.querySelectorAll('.refedit-slot').forEach(box => {
+    const slot = box.dataset.slot;
+    const open = () => { target = slot; input.click(); };
+    box.addEventListener('click', (e) => { if (!e.target.closest('.refedit-x')) open(); });
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    box.querySelector('.refedit-x').addEventListener('click', (e) => {
+      e.stopPropagation(); imgs[slot] = null;
+      const img = box.querySelector('img'); img.hidden = true; img.removeAttribute('src');
+      box.classList.remove('has-img'); e.currentTarget.hidden = true; sync();
+    });
+    // 이 칸에 떨어뜨린 사진은 이 칸으로 (전역 드롭 라우터는 defaultPrevented 면 건너뜀)
+    box.addEventListener('dragover', (e) => { e.preventDefault(); box.classList.add('is-over'); });
+    box.addEventListener('dragleave', () => box.classList.remove('is-over'));
+    box.addEventListener('drop', (e) => {
+      e.preventDefault(); box.classList.remove('is-over');
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) setSlot(slot, f);
+    });
+  });
+  input.addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) setSlot(target, f); });
+
+  runBtn.addEventListener('click', async () => {
+    if (runBtn.disabled) return;
+    busy = true; sync();
+    const label = runBtn.textContent; runBtn.textContent = '분석 중…';
+    paint('busy', '두 사진을 따로 읽는 중… 보통 10~20초 걸려요');
+    if (UI.optimizedOutput) { stopLoadingAnimation(UI.optimizedOutput); UI.optimizedOutput.innerHTML = '<div class="i2p-skel" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>'; }
+    setLabLayer(0, 'run', '참고 사진 분석…');
+    setLabLayer(1, 'run', '기준 사진 분석…');
+    try {
+      const res = await apiFetch('/api/reference-edit-prompt', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base: imgs.base, reference: imgs.reference, elements: picked() })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '사진 분석에 실패했습니다.');
+      setLabLayer(0, 'done', '요소 추출');
+      setLabLayer(1, 'done', `지킬 특징 ${data.keep ? data.keep.length : 0}개`);
+      setLabLayer(2, 'done', '프롬프트 조립');
+      if (UI.optimizedOutput) { stopLoadingAnimation(UI.optimizedOutput); UI.optimizedOutput.innerText = data.prompt; }
+      const names = { makeup: '메이크업', outfit: '옷', hair: '헤어', background: '배경', lighting: '조명', color: '색감' };
+      paint('done', `완료 · ${esc((data.elements || []).map(e => names[e] || e).join(', '))}만 가져오는 프롬프트예요. 편집할 땐 <strong>기준 사진만</strong> 넣으세요`);
+      addLog(`요소 가져오기 완료 · ${(data.elements || []).join(',')}`, 'success');
+    } catch (err) {
+      if (UI.optimizedOutput) { stopLoadingAnimation(UI.optimizedOutput); UI.optimizedOutput.innerText = err.message; }
+      [0, 1, 2].forEach(i => { const l = UI.layers && UI.layers[i]; if (l && l.dataset.st !== 'done') setLabLayer(i, 'fail', '실패'); });
+      paint('error', `실패 · ${esc(err.message)}`);
+      addLog(`요소 가져오기 실패: ${err.message}`, 'error');
+    } finally {
+      busy = false; runBtn.textContent = label; sync();
+    }
+  });
+})();

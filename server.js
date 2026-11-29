@@ -233,6 +233,7 @@ app.use('/api/spicy-image', (req, res, next) => {
 }, express.json({ limit: '14mb' }), spicyImageRouter(undefined, { pool, generationQuota }));
 app.use('/api/video/create', ensurePaidAccess, express.json({ limit: '32mb' }));
 app.use('/api/image-to-prompt', express.json({ limit: '8mb' }));   // 사진 1장(줄여서 보냄)
+app.use('/api/reference-edit-prompt', express.json({ limit: '12mb' }));   // 사진 2장(줄여서 보냄)
 app.use('/api', express.json({ limit: '1mb' }));
 app.use('/api/media-archive', archive.router);
 // 🔄 캐시 문제 방지: 빌드 환경에서 파일 수정 시각이 1980년으로 고정돼 브라우저가 옛 파일을 재사용하는 일이 있어
@@ -398,6 +399,107 @@ function addLogServer(msg) {
 //    사진은 저장하지 않고 분석에만 쓴다. 실제 인물이 누구인지는 추정하지 않는다.
 const VISION_MODELS = ['qwen/qwen3.8-27b', 'meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'];
 const LIGHT_PRESET_IDS = ['natural', 'soft', 'hard', 'direct-flash', 'rim', 'rembrandt', 'butterfly', 'split', 'loop', 'neon', 'golden-hour', 'ambient', 'studio'];
+// 🎯 요소 가져오기: 기준 사진(지킬 사진)은 그대로, 참고 사진에서 고른 요소만 가져오는 '편집 프롬프트'.
+//    핵심: 두 사진을 한 모델 호출에 같이 넣지 않는다. 참고 사진은 고른 요소의 '레시피'만,
+//    기준 사진은 '지킬 특징'만 따로 읽어서, 얼굴(쌍꺼풀·얼굴형 등)이 섞여 들어갈 통로를 없앤다.
+const REF_ELEMENTS = {
+    makeup: { ko: '메이크업', recipe: 'the MAKEUP only: base finish (matte/dewy/satin), skin tone correction, brows color and fill style, eyeshadow colors and exact placement, eyeliner shape, mascara/lashes, blush color and placement, contour/highlight placement, lip color, finish and lip shape of the application (overline or not). Describe as applicable products/colors/placement. NEVER describe eye shape, eyelids (single/double), face shape, nose or lip anatomy.' },
+    outfit: { ko: '의상', recipe: 'the OUTFIT only: every visible garment and accessory, colors, materials/fabric, fit and silhouette, length, neckline, patterns, layering, shoes if visible. NEVER describe the wearer body or face.' },
+    hair: { ko: '헤어', recipe: 'the HAIRSTYLE only: length, cut, layers, bangs/fringe, parting, volume, texture (straight/wave/curl), color and highlights, styling (tucked, tied, braided). NEVER describe the face.' },
+    background: { ko: '배경', recipe: 'the BACKGROUND/SETTING only: location type, objects, materials, depth, time of day, weather, how blurred it is. Ignore all people.' },
+    lighting: { ko: '조명', recipe: 'the LIGHTING only: key light direction relative to camera (front/left/right/behind, high/low), softness, contrast, color temperature, rim/back light, practical lights, shadows on the subject.' },
+    color: { ko: '색감', recipe: 'the COLOR GRADING only: overall palette, white balance, saturation, contrast curve, highlights/shadows tint, film-like or clean look.' }
+};
+async function groqVisionJSON(systemPrompt, image, userText) {
+    const keys = [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY_2, process.env.GROQ_API_KEY_3]
+        .filter(k => k && k.length > 10 && !k.includes('your-'));
+    if (!keys.length) throw Object.assign(new Error('AI 키가 설정되지 않았습니다.'), { status: 503 });
+    let lastErr = '';
+    for (const key of keys) {
+        for (const model of VISION_MODELS) {
+            const body = {
+                model, temperature: 0.2, max_completion_tokens: 1200, response_format: { type: 'json_object' },
+                messages: [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: [{ type: 'text', text: userText }, { type: 'image_url', image_url: { url: image } }] }
+                ]
+            };
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify(body)
+                    });
+                    if (r.status === 400 && attempt === 0 && body.response_format) { delete body.response_format; continue; }
+                    if (!r.ok) { lastErr = `${model} ${r.status}`; break; }
+                    const data = await r.json();
+                    const text = (data.choices?.[0]?.message?.content || '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+                    return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+                } catch (e) { lastErr = `${model} ${e.message}`; break; }
+            }
+        }
+    }
+    throw Object.assign(new Error(lastErr || 'vision failed'), { status: 502 });
+}
+const okImage = (v) => typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v) && v.length < 6 * 1024 * 1024;
+const cleanList = (v, n) => (Array.isArray(v) ? v : []).filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, 160)).slice(0, n);
+
+app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, generationQuota, async (req, res) => {
+    try {
+        const { base, reference, elements } = req.body || {};
+        if (!okImage(base) || !okImage(reference)) return res.status(400).json({ error: '기준 사진과 참고 사진(JPG·PNG·WEBP)이 모두 필요합니다.' });
+        const picked = (Array.isArray(elements) ? elements : []).filter(e => REF_ELEMENTS[e]);
+        if (!picked.length) return res.status(400).json({ error: '가져올 요소를 하나 이상 골라 주세요.' });
+
+        // ① 참고 사진: 고른 요소의 레시피만 (얼굴 생김새는 절대 쓰지 않음)
+        const refSystem = [
+            'You extract transferable style recipes from a reference photo. You must NOT describe the identity of any person:',
+            'no face shape, eye shape, eyelids, nose, lips anatomy, skin features, age, ethnicity or body. Only what can be applied to someone else.',
+            'Return ONLY JSON: {' + picked.map(e => `"${e}": string`).join(', ') + '}',
+            ...picked.map(e => `- ${e}: describe ${REF_ELEMENTS[e].recipe} 1-3 concise English sentences, concrete colors and placements.`)
+        ].join('\n');
+        // ② 기준 사진: 지킬 특징만 (바꿀 요소는 목록에서 뺌)
+        const keepAreas = ['face', 'hair', 'outfit', 'pose', 'background', 'lighting'].filter(a => !(a === 'hair' && picked.includes('hair')) && !(a === 'outfit' && picked.includes('outfit')) && !(a === 'background' && picked.includes('background')) && !(a === 'lighting' && picked.includes('lighting')));
+        const baseSystem = [
+            'You list the features of the person and photo that must be preserved exactly in an image edit.',
+            'Do not identify or name the person. Be precise and visual, e.g. "monolid eyes with no double eyelid crease", "slightly downturned outer eye corners", "oval face with soft jawline", "small mole under left eye".',
+            `Return ONLY JSON: {"keep": [8-14 short English phrases]} covering these areas: ${keepAreas.join(', ')}.`,
+            'For the face always include: eyelid type (single/double/inner double), eye shape and size, eyebrow shape, nose shape, lip shape and fullness, face shape and jawline, skin tone and texture, distinctive marks.',
+            picked.includes('makeup') ? 'Describe the face structure only, not the current makeup.' : ''
+        ].join('\n');
+
+        const [refJ, baseJ] = await Promise.all([
+            groqVisionJSON(refSystem, reference, 'Extract only the requested recipes as JSON.'),
+            groqVisionJSON(baseSystem, base, 'List what must be preserved as JSON.')
+        ]);
+        const recipes = {};
+        for (const e of picked) if (typeof refJ[e] === 'string' && refJ[e].trim()) recipes[e] = refJ[e].trim().slice(0, 700);
+        if (!Object.keys(recipes).length) throw Object.assign(new Error('참고 사진에서 고른 요소를 읽지 못했습니다.'), { status: 502 });
+        const keep = cleanList(baseJ.keep, 16);
+
+        // ③ 결정적으로 조립 (모델이 두 사진을 같이 보지 않음)
+        const notChanged = ['hair', 'outfit', 'background', 'lighting'].filter(a => !picked.includes(a))
+            .map(a => ({ hair: 'hairstyle, hair length and hair color', outfit: 'clothing and accessories', background: 'background and setting', lighting: 'lighting direction and color' })[a]);
+        const prompt = [
+            'Edit the provided photo of this person. This is the ONLY image to use. Keep the same person, same identity, same pose, same camera angle and framing.',
+            '',
+            'KEEP EXACTLY (do not change):',
+            ...keep.map(k => `- ${k}`),
+            ...(notChanged.length ? [`- ${notChanged.join('; ')}`] : []),
+            '',
+            'CHANGE ONLY:',
+            ...Object.entries(recipes).map(([e, r]) => `- ${REF_ELEMENTS[e].ko === '메이크업' ? 'Makeup' : e[0].toUpperCase() + e.slice(1)}: ${r}`),
+            '',
+            'Rules: do not alter eyelids, eye shape, face shape, nose, lips anatomy or skin texture. Do not add double eyelids. Do not copy any other person\'s facial features. Photorealistic, natural skin texture, no text or watermark.'
+        ].join('\n');
+        console.log(`[REF_EDIT] ok elements=${Object.keys(recipes).join(',')} keep=${keep.length}`);
+        res.json({ prompt, recipes, keep, elements: Object.keys(recipes) });
+    } catch (err) {
+        console.error('[REF_EDIT_FAIL]', err.message);
+        res.status(err.status && err.status < 600 ? (err.status === 503 ? 503 : 502) : 500)
+            .json({ error: err.status === 503 ? err.message : (err.message.startsWith('참고 사진') ? err.message : '사진 분석에 실패했습니다. 잠시 후 다시 시도해 주세요.') });
+    }
+});
+
 app.post('/api/image-to-prompt', ensureAuthenticated, textAiLimiter, generationQuota, async (req, res) => {
     try {
         const { image, mode, schema } = req.body || {};

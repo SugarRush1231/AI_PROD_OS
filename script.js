@@ -4822,7 +4822,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
 // 그 밖에 놓으면 브라우저가 사진 파일을 열어 버려 페이지를 벗어났다.
 (() => {
   const hasFiles = (e) => Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes('Files');
-  const zoneOf = (target) => target && target.closest && target.closest('#image-studio, #video-studio, #prompt-lab');
+  const zoneOf = (target) => target && target.closest && target.closest('#image-studio, #video-studio, #prompt-lab, #bg-remover');
   let lit = null;
   const light = (zone) => {
     if (lit === zone) return;
@@ -4846,6 +4846,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     if (!zone) return;
     const files = Array.from(e.dataTransfer.files || []).filter(f => /^image\//.test(f.type));
     if (!files.length) { alert('이미지 파일(JPG·PNG·WEBP)만 넣을 수 있습니다.'); return; }
+    if (zone.id === 'bg-remover') { if (window.BgCut) window.BgCut.run(files[0]); return; }
     if (zone.id === 'video-studio') { readVideoRefFiles(files); return; }
     if (zone.id === 'prompt-lab') {
       if (window.RefEdit && window.RefEdit.isOpen()) { window.RefEdit.drop(files[0]); return; }
@@ -5128,4 +5129,95 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
       busy = false; runBtn.textContent = label; sync();
     }
   });
+})();
+
+
+// ===== 배경 지우기 (독립 칸): 내 브라우저에서 처리, 서버·유료 API 안 씀 =====
+// 모델: onnx-community/ormbg-ONNX (Apache-2.0, 사람·동물·물건 모두). 처음 한 번 약 84MB 받고 이후엔 브라우저 캐시.
+(() => {
+  const section = document.getElementById('bg-remover');
+  const drop = document.getElementById('bgr-drop');
+  const fileInput = document.getElementById('bgr-file');
+  const original = document.getElementById('bgr-original');
+  const cutout = document.getElementById('bgr-cutout');
+  const resultPane = document.getElementById('bgr-result');
+  const resultEmpty = document.getElementById('bgr-result-empty');
+  const statusBox = document.getElementById('bgr-status');
+  const save = document.getElementById('bgr-save');
+  const again = document.getElementById('bgr-again');
+  if (!section || !drop || !fileInput) return;
+
+  const TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+  const MODEL = 'onnx-community/ormbg-ONNX';
+  let segmenterPromise = null, busy = false;
+
+  const ICON = {
+    busy: '<span class="i2p-spin" aria-hidden="true"></span>',
+    done: '<svg class="i2p-ico ok" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+    error: '<svg class="i2p-ico err" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>'
+  };
+  const paint = (kind, text) => {
+    statusBox.className = `img2prompt-status is-${kind}`;
+    statusBox.innerHTML = `${ICON[kind]}<span>${escapeHtmlText(text)}</span>`;
+    statusBox.hidden = false;
+  };
+  const toDataUrl = (blob) => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(blob); });
+
+  // 모델 받기: 실제로 받은 바이트로 표시 (추정치 아님)
+  function loadSegmenter() {
+    if (segmenterPromise) return segmenterPromise;
+    segmenterPromise = (async () => {
+      const T = await import(TRANSFORMERS_URL);
+      const files = {};
+      const progress_callback = (p) => {
+        if (p.status !== 'progress' || !p.total) return;
+        files[p.file] = [p.loaded, p.total];
+        const [got, all] = Object.values(files).reduce((a, [l, t]) => [a[0] + l, a[1] + t], [0, 0]);
+        paint('busy', `모델 받는 중 (처음 한 번만) · ${(got / 1048576).toFixed(0)} / ${(all / 1048576).toFixed(0)}MB`);
+      };
+      const make = (device) => T.pipeline('background-removal', MODEL, { dtype: 'fp16', device, progress_callback });
+      if (navigator.gpu) { try { return await make('webgpu'); } catch (e) { console.warn('[BGCUT] WebGPU 실패, WASM으로', e); } }
+      return make('wasm');
+    })();
+    segmenterPromise.catch(() => { segmenterPromise = null; });
+    return segmenterPromise;
+  }
+
+  async function run(file) {
+    if (busy || !file) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { alert('JPG·PNG·WEBP 사진만 넣을 수 있습니다.'); return; }
+    busy = true; drop.disabled = true;
+    try {
+      const src = await toDataUrl(file);   // CSP가 blob: 이미지를 막으므로 data: 주소
+      original.src = src; original.hidden = false;
+      drop.querySelector('.bgr-empty').hidden = true;
+      cutout.hidden = true; resultPane.classList.remove('has-cutout'); resultEmpty.hidden = false;
+      save.hidden = true; again.hidden = true;
+      paint('busy', '준비 중…');
+      const seg = await loadSegmenter();
+      paint('busy', '배경 지우는 중… 보통 몇 초, 그래픽 가속이 없으면 10~20초');
+      await new Promise(r => setTimeout(r, 30));   // 안내 문구가 먼저 그려지게
+      const result = await seg(src);
+      const out = Array.isArray(result) ? result[0] : result;
+      const url = await toDataUrl(await out.toBlob('image/png'));
+      cutout.src = url; cutout.hidden = false; resultEmpty.hidden = true;
+      resultPane.classList.add('has-cutout');
+      save.href = url; save.download = (file.name.replace(/\.[^.]+$/, '') || 'image') + '-nobg.png';
+      save.hidden = false; again.hidden = false;
+      paint('done', '완료 · 바둑판 무늬가 투명한 부분이에요');
+      addLog('배경 지우기 완료 (브라우저 처리)', 'success');
+    } catch (err) {
+      console.error('[BGCUT]', err);
+      paint('error', segmenterPromise ? '배경을 지우지 못했어요. 다시 시도해 주세요' : '모델을 받지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요');
+      again.hidden = false;
+    } finally {
+      busy = false; drop.disabled = false;
+    }
+  }
+
+  drop.addEventListener('click', () => fileInput.click());
+  again.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; run(f); });
+  cutout.addEventListener('click', () => openImageViewer(cutout.src));
+  window.BgCut = { run };   // 전역 드롭 라우터가 이 칸에 떨어진 사진을 넘겨줌
 })();

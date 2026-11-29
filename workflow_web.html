@@ -989,6 +989,37 @@
     </section>
 
     <!-- ===== AI VIDEO STUDIO (Kie Grok Imagine) ===== -->
+    <section class="section" id="bg-remover" style="margin-top: 60px;">
+      <div class="section-header">
+        <h2>배경 지우기</h2>
+        <div class="status-indicator"><span>내 브라우저에서 처리 · 무료</span></div>
+      </div>
+      <div class="lab-card bgr-card">
+        <button type="button" class="bgr-pane bgr-drop" id="bgr-drop" aria-label="배경을 지울 사진 고르기">
+          <img id="bgr-original" alt="원본 사진" hidden>
+          <span class="bgr-empty">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+            <b>사진을 끌어다 놓거나 눌러서 고르기</b>
+            <small>JPG · PNG · WEBP · 사람, 동물, 물건 모두</small>
+          </span>
+          <span class="bgr-tag">원본</span>
+        </button>
+        <div class="bgr-pane bgr-result" id="bgr-result">
+          <img id="bgr-cutout" alt="배경을 지운 사진" hidden>
+          <span class="bgr-empty" id="bgr-result-empty"><small>배경을 지운 결과가 여기에 나와요</small></span>
+          <span class="bgr-tag">결과</span>
+        </div>
+        <div class="bgr-foot">
+          <div id="bgr-status" class="img2prompt-status" role="status" aria-live="polite" hidden></div>
+          <div class="bgr-actions">
+            <a id="bgr-save" class="btn-skills bgr-btn" download="background-removed.png" hidden>PNG 저장</a>
+            <button type="button" id="bgr-again" class="btn-copy bgr-btn" hidden>다른 사진</button>
+          </div>
+        </div>
+        <input type="file" id="bgr-file" accept="image/jpeg,image/png,image/webp" hidden>
+      </div>
+    </section>
+
     <section class="section" id="video-studio" style="margin-top: 60px;">
       <div class="section-header">
         <h2 style="margin: 0; color: var(--fg); font-weight: 700; display: flex; align-items: center; gap: 10px;">

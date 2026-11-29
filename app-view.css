@@ -154,3 +154,8 @@
 @media (max-height: 430px) {
   .app-view .app-production-actions { position: static; }
 }
+
+/* 배경 지우기: 이미지 탭에서 이미지 제작 아래 */
+.app-view #bg-remover.app-current { margin-top: 24px !important; }
+.app-view #bg-remover .bgr-card { grid-template-columns: minmax(0, 1fr); padding: 14px; border-radius: 16px; }
+.app-view #bg-remover .bgr-btn { min-height: 44px; }

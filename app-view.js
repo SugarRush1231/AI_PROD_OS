@@ -31,6 +31,8 @@
   function showWorkspace() {
     const target = workspaces.has(location.hash) ? location.hash : '#image-studio';
     for (const [hash, section] of workspaces) section.classList.toggle('app-current', hash === target);
+    // 배경 지우기는 이미지 탭 안에서 이미지 제작 아래에 같이 보여줌
+    document.getElementById('bg-remover')?.classList.toggle('app-current', target === '#image-studio');
     for (const link of links) {
       if (link.hash === target) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');

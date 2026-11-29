@@ -199,20 +199,20 @@ html body.app-view .app-navigation a:focus-visible { outline-color: var(--accent
 .layer.active { background: var(--raised) !important; }
 
 
-/* 이미지로 시작: 진행 막대(진행 중엔 흐르기만, % 없음) */
-.img2prompt-status { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; font-size: .8125rem; color: var(--fg-dim); max-width: 560px; }
+/* 이미지로 시작: 돌아가는 표시 + 06 칸 스켈레톤 */
+.img2prompt-status { margin-top: 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .8125rem; color: var(--fg-dim); }
 .img2prompt-status[hidden] { display: none; }
-.i2p-line { display: flex; justify-content: space-between; gap: 12px; }
-.i2p-bar { height: 4px; border-radius: 2px; background: var(--border-strong); overflow: hidden; }
-.i2p-bar i { display: block; height: 100%; width: 100%; background: var(--accent); border-radius: 2px; }
-.img2prompt-status.is-busy .i2p-bar i { width: 35%; animation: i2p-flow 1.4s var(--ease) infinite; }
-@keyframes i2p-flow { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
-@media (prefers-reduced-motion: reduce) { .img2prompt-status.is-busy .i2p-bar i { animation-duration: 3s; } }
 .img2prompt-status.is-done { color: var(--fg); }
-.img2prompt-status.is-done .i2p-bar i { background: var(--ok-fg); }
 .img2prompt-status.is-error { color: var(--err-fg); }
-.img2prompt-status.is-error .i2p-bar i { background: var(--err-fg); }
-.i2p-retry { all: unset; cursor: pointer; align-self: flex-start; font-size: .8125rem; color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+.i2p-ico.ok { color: var(--ok-fg); }
+.i2p-spin { width: 16px; height: 16px; flex: none; border-radius: 50%; border: 2px solid var(--border-strong); border-top-color: var(--accent); animation: i2p-spin .8s linear infinite; }
+@keyframes i2p-spin { to { transform: rotate(360deg); } }
+.i2p-retry { all: unset; cursor: pointer; font-size: .8125rem; color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+.i2p-skel { display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
+.i2p-skel i { display: block; height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--raised) 25%, var(--border-strong) 50%, var(--raised) 75%); background-size: 200% 100%; animation: i2p-shimmer 1.4s linear infinite; }
+.i2p-skel i:nth-child(2) { width: 92%; } .i2p-skel i:nth-child(3) { width: 96%; } .i2p-skel i:nth-child(4) { width: 88%; } .i2p-skel i:nth-child(5) { width: 60%; }
+@keyframes i2p-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .i2p-spin { animation-duration: 2.4s; } .i2p-skel i { animation: none; } }
 /* 사진에서 채운 칸: 잠깐 앰버 테두리 */
 .i2p-changed { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 8px; transition: outline-color 1.2s var(--ease); }
 @media (prefers-reduced-motion: reduce) { .i2p-spin { animation-duration: 2.4s; } }

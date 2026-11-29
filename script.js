@@ -4878,18 +4878,27 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   // 진행·결과 안내 칸 (01 바로 아래): 사용자가 지금 무슨 일이 일어나는지 알 수 있게
   const statusBox = document.getElementById('img2prompt-status');
   const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  // 진행 표시: 실제 진행률을 알 수 없으므로 %는 쓰지 않고, 계속 흐르는 막대(진행 중)만 보여준다
-  const paint = (text, state) => {
+  // 진행 표시: 진행률은 알 수 없으므로 '돌아가는 표시' + 결과가 들어올 06 칸에 스켈레톤
+  const ICON = {
+    busy: '<span class="i2p-spin" aria-hidden="true"></span>',
+    done: '<svg class="i2p-ico ok" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+    error: '<svg class="i2p-ico err" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>'
+  };
+  const paint = (kind, text) => {
     if (!statusBox) return;
-    statusBox.className = `img2prompt-status ${state || ''}`;
-    statusBox.innerHTML = `<div class="i2p-line"><span>${esc(text)}</span></div>
-      <div class="i2p-bar"${state ? '' : ' role="progressbar" aria-label="사진 분석 중"'}><i></i></div>`;
+    statusBox.className = `img2prompt-status is-${kind}`;
+    statusBox.innerHTML = `${ICON[kind]}<span>${esc(text)}</span>`;
     statusBox.hidden = false;
   };
-  function showProgress() { paint('사진 분석 중… 보통 5~15초 걸려요', 'is-busy'); }
-  function showResult(changes) { paint(`완료 · 프롬프트와 설정 ${changes.length}개를 채웠어요`, 'is-done'); }
+  const skeleton = () => {
+    if (!UI.optimizedOutput) return;
+    stopLoadingAnimation(UI.optimizedOutput);   // '대기 중…' 글자 애니메이션이 덮어쓰지 않게
+    UI.optimizedOutput.innerHTML = '<div class="i2p-skel" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>';
+  };
+  function showProgress() { paint('busy', '사진 분석 중… 보통 5~15초 걸려요'); skeleton(); }
+  function showResult(changes) { paint('done', `완료 · 프롬프트와 설정 ${changes.length}개를 채웠어요`); }
   function showError(msg) {
-    paint(`분석 실패 · ${msg}`, 'is-error');
+    paint('error', `분석 실패 · ${msg}`);
     statusBox?.insertAdjacentHTML('beforeend', '<button type="button" class="i2p-retry" data-i2p="retry">다시 시도</button>');
   }
   let lastFile = null;
@@ -4913,7 +4922,6 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     const modeSel = document.getElementById('param-output-mode');
     const mode = modeSel ? modeSel.value : 'zimage';
     setLabLayer(0, 'run', '사진 분석 준비…');
-    if (UI.optimizedOutput) startLoadingAnimation(UI.optimizedOutput, '사진 분석 중');
     try {
       setLabLayer(0, 'done', '완료');
       setLabLayer(1, 'run', '비전 모델 요청 중…');

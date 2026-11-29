@@ -5285,3 +5285,27 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   thumb.addEventListener('click', () => { if (thumb.src) openImageViewer(thumb.src); });
   window.APRef = { set, isBusy: () => busy };
 })();
+
+
+// ===== 주소창에 #prompt-lab 같은 꼬리가 남지 않게 (데스크톱) =====
+// 메뉴 링크는 해당 칸으로 스크롤만 하고 주소는 그대로 둔다. /app 화면은 # 주소로 탭을 바꾸므로 제외.
+if (!isAppView) {
+  const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+  document.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (!a) return;
+    const id = a.getAttribute('href').slice(1);
+    const target = id ? document.getElementById(id) : null;
+    if (id && !target) return;
+    e.preventDefault();
+    if (target) target.scrollIntoView({ behavior: smooth(), block: 'start' });
+    else window.scrollTo({ top: 0, behavior: smooth() });
+  });
+  // 예전 링크(…/#prompt-lab)로 들어와도 그 칸으로 간 뒤 주소에서 꼬리는 지움
+  if (location.hash) {
+    const first = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (first) requestAnimationFrame(() => first.scrollIntoView({ block: 'start' }));
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+}

@@ -4094,11 +4094,15 @@ RULES:
 - narration: natural spoken Korean (구어체) voice-over for that scene, readable in about 4 seconds (max 30 Korean characters). The lines must flow as one story across scenes; the last line delivers the call-to-action.
 - Scene 1 must be a strong visual hook; the last scene should support the call-to-action. If there is only one scene, it must deliver both the hook and the call-to-action.${linkMode === 'extend' ? `
 - CONTINUOUS ONE-SHOT MODE: all scenes are consecutive moments of ONE unbroken camera shot in the SAME location. Each motion_prompt must start exactly where the previous one ended (same framing, lighting and outfit) and describe only what happens next. Only scene 1's image_prompt will be rendered as a still.` : ''}`;
+    // 기준 사진이 있으면 그 묘사를 그대로 제품/인물 문장으로 쓰게
+    const ref = AP.refLock;
+    const refRule = ref ? `\n- REFERENCE SUBJECT (from the user's photo, highest priority): use EXACTLY this sentence as the "${['person', 'animal'].includes(ref.kind) ? 'character' : 'product'}" value and feature it in every scene: "${ref.description}"` : '';
     const intent = `[GOAL]\n${goal}\n\n[STORYBOARD]\n${(storyboard || '').slice(0, 1500)}\n\n[SHOT LIST]\n${(shotlist || '').slice(0, 1000)}`;
-    const raw = await AP.engineer(intent, systemPrompt);
+    const raw = await AP.engineer(intent, systemPrompt + refRule);
     const jsonText = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
     const parsed = JSON.parse(jsonText);
     if (!Array.isArray(parsed.scenes) || !parsed.scenes.length) throw new Error('장면 설계 결과가 비어 있습니다.');
+    if (ref) { if (['person', 'animal'].includes(ref.kind)) parsed.character = ref.description; else parsed.product = ref.description; }
     // 🔒 일관성 강제: AI가 규칙을 빠뜨려도 제품·인물 묘사를 모든 장면 프롬프트에 넣는다
     const lock = (text, phrase) => (phrase && text && !text.includes(phrase.slice(0, 40))) ? `${phrase} ${text}` : text;
     const scenes = parsed.scenes.slice(0, count).map(sc => ({
@@ -4107,6 +4111,7 @@ RULES:
       motion_prompt: lock(sc.motion_prompt, parsed.product)
     }));
     if (parsed.product) addLog(`제품 고정: ${parsed.product}`, 'secondary');
+    if (ref) addLog(`기준 사진 고정: ${ref.summary || ref.description}`, 'secondary');
     return scenes;
   },
 
@@ -4471,6 +4476,7 @@ RULES:
 
     if (typeof USER_LOGGED_IN !== 'undefined' && !USER_LOGGED_IN) { alert('로그인 후 사용할 수 있습니다.'); return; }
     if (!goal) { alert('목표(만들고 싶은 영상)를 한 줄 이상 입력해 주세요.'); return; }
+    if (window.APRef && window.APRef.isBusy()) { alert('기준 사진을 읽는 중이에요. 잠시 후 다시 눌러 주세요.'); return; }
 
     btn.disabled = true;
     const orgText = btn.innerText;
@@ -4822,7 +4828,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
 // 그 밖에 놓으면 브라우저가 사진 파일을 열어 버려 페이지를 벗어났다.
 (() => {
   const hasFiles = (e) => Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes('Files');
-  const zoneOf = (target) => target && target.closest && target.closest('#image-studio, #video-studio, #prompt-lab, #bg-remover');
+  const zoneOf = (target) => target && target.closest && target.closest('#autopilot-card, #image-studio, #video-studio, #prompt-lab, #bg-remover');
   let lit = null;
   const light = (zone) => {
     if (lit === zone) return;
@@ -4847,6 +4853,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     const files = Array.from(e.dataTransfer.files || []).filter(f => /^image\//.test(f.type));
     if (!files.length) { alert('이미지 파일(JPG·PNG·WEBP)만 넣을 수 있습니다.'); return; }
     if (zone.id === 'bg-remover') { if (window.BgCut) window.BgCut.run(files[0]); return; }
+    if (zone.id === 'autopilot-card') { if (window.APRef) window.APRef.set(files[0]); return; }
     if (zone.id === 'video-studio') { readVideoRefFiles(files); return; }
     if (zone.id === 'prompt-lab') {
       if (window.RefEdit && window.RefEdit.isOpen()) { window.RefEdit.drop(files[0]); return; }
@@ -5220,4 +5227,61 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   fileInput.addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; run(f); });
   cutout.addEventListener('click', () => openImageViewer(cutout.src));
   window.BgCut = { run };   // 전역 드롭 라우터가 이 칸에 떨어진 사진을 넘겨줌
+})();
+
+
+// ===== Autopilot 기준 사진: 제품·캐릭터를 읽어 모든 장면에 같은 모습으로 고정 =====
+(() => {
+  const btn = document.getElementById('ap-ref-btn');
+  const input = document.getElementById('ap-ref-file');
+  const thumbBox = document.getElementById('ap-ref-thumb');
+  const thumb = document.getElementById('ap-ref-img');
+  const hint = document.getElementById('ap-ref-hint');
+  const statusBox = document.getElementById('ap-ref-status');
+  if (!btn || !input || typeof AP === 'undefined') return;
+  let busy = false, seq = 0;
+  const ICON = {
+    busy: '<span class="i2p-spin" aria-hidden="true"></span>',
+    done: '<svg class="i2p-ico ok" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+    error: '<svg class="i2p-ico err" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>'
+  };
+  const paint = (kind, text) => {
+    statusBox.className = `img2prompt-status is-${kind}`;
+    statusBox.innerHTML = `${ICON[kind]}<span>${escapeHtmlText(text)}</span>`;
+    statusBox.hidden = false;
+  };
+  const clear = () => {
+    seq++; AP.refLock = null; busy = false; btn.disabled = false;
+    thumbBox.hidden = true; thumb.removeAttribute('src'); hint.hidden = false; statusBox.hidden = true;
+  };
+  async function set(file) {
+    if (!file) return;
+    if (typeof USER_LOGGED_IN !== 'undefined' && !USER_LOGGED_IN) { alert('로그인 후 사용할 수 있습니다.'); return; }
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { alert('JPG·PNG·WEBP 사진만 넣을 수 있습니다.'); return; }
+    const image = await shrinkImageFile(file, 1024);
+    if (!image) { alert('사진을 열 수 없습니다.'); return; }
+    const my = ++seq; busy = true; btn.disabled = true;
+    AP.refLock = null;
+    thumb.src = image; thumbBox.hidden = false; hint.hidden = true;
+    paint('busy', '사진 읽는 중… 보통 3~10초');
+    try {
+      const res = await apiFetch('/api/subject-lock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '사진을 읽지 못했습니다.');
+      if (my !== seq) return;   // 그 사이 지웠거나 다른 사진으로 바꿈
+      AP.refLock = data;
+      const label = { product: '제품', person: '인물', animal: '동물', object: '물건' }[data.kind] || '대상';
+      paint('done', `${label} 고정 · ${data.summary || data.description}`);
+    } catch (err) {
+      if (my !== seq) return;
+      paint('error', `${err.message} 기준 사진 없이도 제작할 수 있어요`);
+    } finally {
+      if (my === seq) { busy = false; btn.disabled = false; }
+    }
+  }
+  btn.addEventListener('click', () => input.click());
+  input.addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; set(f); });
+  document.getElementById('ap-ref-clear')?.addEventListener('click', clear);
+  thumb.addEventListener('click', () => { if (thumb.src) openImageViewer(thumb.src); });
+  window.APRef = { set, isBusy: () => busy };
 })();

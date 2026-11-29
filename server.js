@@ -242,6 +242,7 @@ app.use('/api/spicy-image', (req, res, next) => {
 app.use('/api/video/create', ensurePaidAccess, express.json({ limit: '32mb' }));
 app.use('/api/image-to-prompt', express.json({ limit: '8mb' }));   // 사진 1장(줄여서 보냄)
 app.use('/api/reference-edit-prompt', express.json({ limit: '12mb' }));   // 사진 2장(줄여서 보냄)
+app.use('/api/subject-lock', express.json({ limit: '8mb' }));   // Autopilot 기준 사진 1장
 app.use('/api', express.json({ limit: '1mb' }));
 app.use('/api/media-archive', archive.router);
 // 🔄 캐시 문제 방지: 빌드 환경에서 파일 수정 시각이 1980년으로 고정돼 브라우저가 옛 파일을 재사용하는 일이 있어
@@ -545,6 +546,33 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         console.error('[REF_EDIT_FAIL]', err.message);
         res.status(err.status && err.status < 600 ? (err.status === 503 ? 503 : 502) : 500)
             .json({ error: err.status === 503 ? err.message : (err.message.startsWith('참고 사진') ? err.message : '사진 분석에 실패했습니다. 잠시 후 다시 시도해 주세요.') });
+    }
+});
+
+// 🔒 Autopilot 기준 사진: 제품·캐릭터를 한 문장으로 고정해서 모든 장면에 같은 모습으로 나오게
+app.post('/api/subject-lock', ensureAuthenticated, textAiLimiter, generationQuota, async (req, res) => {
+    try {
+        const { image } = req.body || {};
+        if (!okImage(image)) return res.status(400).json({ error: 'JPG·PNG·WEBP 사진이 필요합니다.' });
+        const system = [
+            'You describe the main subject of a photo so an image model can redraw the SAME subject in new scenes.',
+            'Decide the kind: "product" (an item for sale, food or drink, package), "person", "animal" or "object".',
+            'description: ONE English sentence, max 280 characters, only stable visual identity: shape, proportions, colors, materials, textures, distinctive parts, text/labels exactly as printed.',
+            'For a person: hairstyle and hair color, clothing and accessories, build. Never name or identify anyone, never guess ethnicity or exact age.',
+            'Do not describe the background, lighting, pose or camera.',
+            'summary_ko: the same description in natural Korean, max 60 characters.',
+            'Return ONLY JSON: {"kind": string, "description": string, "summary_ko": string}'
+        ].join('\n');
+        const j = await groqVisionJSON(system, image, 'Describe the main subject as JSON.');
+        const kind = ['product', 'person', 'animal', 'object'].includes(j.kind) ? j.kind : 'object';
+        const description = typeof j.description === 'string' ? j.description.replace(/\s+/g, ' ').trim().slice(0, 320) : '';
+        const summary = typeof j.summary_ko === 'string' ? j.summary_ko.trim().slice(0, 80) : '';
+        if (!description) throw Object.assign(new Error('empty'), { status: 502 });
+        console.log(`[SUBJECT_LOCK] ok kind=${kind}`);
+        res.json({ kind, description, summary });
+    } catch (err) {
+        console.error('[SUBJECT_LOCK_FAIL]', err.message);
+        res.status(err.status === 503 ? 503 : 502).json({ error: err.status === 503 ? err.message : '사진을 읽지 못했습니다. 잠시 후 다시 시도해 주세요.' });
     }
 });
 

@@ -476,7 +476,10 @@
               <button type="button" class="refedit-chip" data-el="background" aria-pressed="false">배경</button>
               <button type="button" class="refedit-chip" data-el="lighting" aria-pressed="false">조명</button>
               <button type="button" class="refedit-chip" data-el="color" aria-pressed="false">색감</button>
+              <button type="button" class="refedit-chip" data-el="custom" aria-pressed="false" aria-controls="refedit-custom">기타</button>
             </div>
+            <input type="text" id="refedit-custom" class="lab-input refedit-custom" maxlength="40" hidden
+              placeholder="참고 사진에서 가져올 것 · 예: 창가의 화분, 노란 우산, 오른쪽에 강아지" aria-label="기타로 가져올 것">
             <div class="refedit-foot">
               <button type="button" id="refedit-run" class="btn-primary refedit-run" disabled>편집 프롬프트 만들기</button>
               <span class="img2prompt-hint">완성된 프롬프트는 기준 사진 1장과 함께 이미지 편집에 넣으세요. 참고 사진까지 넣으면 생김새가 섞일 수 있어요</span>

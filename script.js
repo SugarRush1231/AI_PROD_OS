@@ -5023,7 +5023,11 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     statusBox.innerHTML = `${icon}<span>${html}</span>`;
     statusBox.hidden = false;
   };
-  const picked = () => Array.from(panel.querySelectorAll('.refedit-chip[aria-pressed="true"]')).map(b => b.dataset.el);
+  const customInput = document.getElementById('refedit-custom');
+  const customText = () => (customInput && !customInput.hidden ? customInput.value.trim() : '');
+  // 기타는 입력한 글자가 있을 때만 고른 것으로 침
+  const picked = () => Array.from(panel.querySelectorAll('.refedit-chip[aria-pressed="true"]')).map(b => b.dataset.el)
+    .filter(e => e !== 'custom' || customText());
   const sync = () => { runBtn.disabled = busy || !imgs.base || !imgs.reference || !picked().length; };
 
   // 요소 가져오기를 여는 동안엔 '이미지로 시작'을 꺼서 두 기능이 섞이지 않게
@@ -5038,9 +5042,12 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     if (i2pHint) i2pHint.hidden = open;
   });
   panel.querySelectorAll('.refedit-chip').forEach(chip => chip.addEventListener('click', () => {
-    chip.setAttribute('aria-pressed', chip.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+    const on = chip.getAttribute('aria-pressed') !== 'true';
+    chip.setAttribute('aria-pressed', String(on));
+    if (chip.dataset.el === 'custom' && customInput) { customInput.hidden = !on; if (on) customInput.focus(); }
     sync();
   }));
+  customInput?.addEventListener('input', sync);
 
   async function setSlot(slot, file) {
     if (!file || !/^image\/(jpeg|png|webp)$/.test(file.type)) { alert('JPG·PNG·WEBP 사진만 넣을 수 있습니다.'); return; }
@@ -5089,7 +5096,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     try {
       const res = await apiFetch('/api/reference-edit-prompt', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ base: imgs.base, reference: imgs.reference, elements: picked() })
+        body: JSON.stringify({ base: imgs.base, reference: imgs.reference, elements: picked(), custom: customText() })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || '사진 분석에 실패했습니다.');
@@ -5097,8 +5104,14 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
       setLabLayer(1, 'done', `지킬 특징 ${data.keep ? data.keep.length : 0}개`);
       setLabLayer(2, 'done', '프롬프트 조립');
       if (UI.optimizedOutput) { stopLoadingAnimation(UI.optimizedOutput); UI.optimizedOutput.innerText = data.prompt; }
-      const names = { makeup: '메이크업', outfit: '옷', hair: '헤어', background: '배경', lighting: '조명', color: '색감' };
-      paint('done', `완료 · ${esc((data.elements || []).map(e => names[e] || e).join(', '))}만 가져오는 프롬프트예요. 편집할 땐 <strong>기준 사진만</strong> 넣으세요`);
+      const names = { makeup: '메이크업', outfit: '옷', hair: '헤어', background: '배경', lighting: '조명', color: '색감', custom: `'${data.custom || ''}'` };
+      const subjKo = { person: '사람', animal: '동물', object: '물건', scene: '풍경' }[data.subject] || '';
+      const notes = [];
+      // 받침에 따라 은/는 (한글이 아니면 '은(는)')
+      const eun = (w) => { const c = String(w).replace(/['\s]+$/, '').slice(-1).charCodeAt(0) - 0xac00; return c >= 0 && c <= 11171 ? (c % 28 ? '은' : '는') : '은(는)'; };
+      if (data.skipped && data.skipped.length) notes.push(`기준 사진이 ${subjKo} 사진이라 ${data.skipped.map(e => names[e] || e).join('·')}${eun(names[data.skipped[data.skipped.length - 1]] || '')} 뺐어요`);
+      if (data.missedCustom) notes.push(`참고 사진에서 '${data.missedCustom}'${eun(data.missedCustom)} 찾지 못해 뺐어요`);
+      paint('done', `완료 · ${esc((data.elements || []).map(e => names[e] || e).join(', '))}만 가져오는 프롬프트예요. 편집할 땐 <strong>기준 사진만</strong> 넣으세요${notes.length ? '<br>' + esc(notes.join(' · ')) : ''}`);
       addLog(`요소 가져오기 완료 · ${(data.elements || []).join(',')}`, 'success');
     } catch (err) {
       if (UI.optimizedOutput) { stopLoadingAnimation(UI.optimizedOutput); UI.optimizedOutput.innerText = err.message; }

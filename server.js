@@ -447,7 +447,9 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
     try {
         const { base, reference, elements } = req.body || {};
         if (!okImage(base) || !okImage(reference)) return res.status(400).json({ error: '기준 사진과 참고 사진(JPG·PNG·WEBP)이 모두 필요합니다.' });
-        const picked = (Array.isArray(elements) ? elements : []).filter(e => REF_ELEMENTS[e]);
+        // 기타: 사용자가 적은 대상(예: 화분, 강아지). 따옴표·제어문자 제거, 40자까지
+        const custom = typeof req.body.custom === 'string' ? req.body.custom.replace(/[\u0000-\u001f"`\\{}<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+        const picked = (Array.isArray(elements) ? elements : []).filter(e => REF_ELEMENTS[e] || (e === 'custom' && custom));
         if (!picked.length) return res.status(400).json({ error: '가져올 요소를 하나 이상 골라 주세요.' });
 
         // ① 참고 사진: 고른 요소의 레시피만 (얼굴 생김새는 절대 쓰지 않음)
@@ -455,7 +457,13 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             'You extract transferable style recipes from a reference photo. You must NOT describe the identity of any person:',
             'no face shape, eye shape, eyelids, nose, lips anatomy, skin features, age, ethnicity or body. Only what can be applied to someone else.',
             'Return ONLY JSON: {' + picked.map(e => `"${e}": string`).join(', ') + '}',
-            ...picked.map(e => `- ${e}: describe ${REF_ELEMENTS[e].recipe} 1-3 concise English sentences, concrete colors and placements.`)
+            ...picked.filter(e => e !== 'custom').map(e => `- ${e}: describe ${REF_ELEMENTS[e].recipe} 1-3 concise English sentences, concrete colors and placements.`),
+            ...(picked.includes('custom') ? [
+                `- custom: the user wants to take this from the reference photo (written by the user, may be Korean): "${custom}".`,
+                '  Find that thing in the reference photo and describe it in English so it can be added to another photo: what it is, size relative to the frame, colors, materials/fur/markings, shape, pose or angle. If the user also wrote where to put it (e.g. "왼쪽에" = on the left), end with "Place it: <position in English>".',
+                '  If it is a person, describe only clothing, pose and general look (no face or identity).',
+                '  If that thing is NOT visible in the reference photo, return an empty string for custom.'
+            ] : [])
         ].join('\n');
         // ② 기준 사진: 지킬 특징만 (바꿀 요소는 목록에서 뺌)
         const keepAreas = ['face', 'hair', 'outfit', 'pose', 'background', 'lighting'].filter(a => !(a === 'hair' && picked.includes('hair')) && !(a === 'outfit' && picked.includes('outfit')) && !(a === 'background' && picked.includes('background')) && !(a === 'lighting' && picked.includes('lighting')));
@@ -475,14 +483,29 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             groqVisionJSON(refSystem, reference, 'Extract only the requested recipes as JSON.'),
             groqVisionJSON(baseSystem, base, 'List what must be preserved as JSON.')
         ]);
-        const recipes = {};
-        for (const e of picked) if (typeof refJ[e] === 'string' && refJ[e].trim()) recipes[e] = refJ[e].trim().slice(0, 700);
-        if (!Object.keys(recipes).length) throw Object.assign(new Error('참고 사진에서 고른 요소를 읽지 못했습니다.'), { status: 502 });
         const keep = cleanList(baseJ.keep, 16);
         const subject = ['person', 'animal', 'object', 'scene'].includes(baseJ.subject) ? baseJ.subject : 'person';
+        // 기준 사진에 맞지 않는 요소는 뺌 (자전거 사진에 메이크업 등)
+        const FITS = { makeup: ['person'], hair: ['person'], outfit: ['person', 'animal'] };
+        const skipped = picked.filter(e => FITS[e] && !FITS[e].includes(subject));
+        const usable = picked.filter(e => !skipped.includes(e));
+        const SUBJ_KO = { person: '사람', animal: '동물', object: '물건', scene: '풍경' };
+        if (!usable.length) {
+            return res.status(422).json({ error: `기준 사진이 ${SUBJ_KO[subject]} 사진이라 고른 요소를 적용할 수 없어요. 배경·조명·색감·기타는 쓸 수 있어요.`, subject, skipped });
+        }
+        const recipes = {};
+        for (const e of usable) if (typeof refJ[e] === 'string' && refJ[e].trim()) recipes[e] = refJ[e].trim().slice(0, 700);
+        if (usable.includes('custom') && !recipes.custom && Object.keys(recipes).length === 0) {
+            const c = custom.slice(-1).charCodeAt(0) - 0xac00;
+            const eul = c >= 0 && c <= 11171 ? (c % 28 ? '을' : '를') : '을(를)';
+            return res.status(422).json({ error: `참고 사진에서 '${custom}'${eul} 찾지 못했어요.` });
+        }
+        const missedCustom = usable.includes('custom') && !recipes.custom;
+        if (!Object.keys(recipes).length) throw Object.assign(new Error('참고 사진에서 고른 요소를 읽지 못했습니다.'), { status: 502 });
 
         // ③ 결정적으로 조립 (모델이 두 사진을 같이 보지 않음)
-        const notChanged = ['hair', 'outfit', 'background', 'lighting'].filter(a => !picked.includes(a))
+        const areas = subject === 'person' ? ['hair', 'outfit', 'background', 'lighting'] : subject === 'animal' ? ['outfit', 'background', 'lighting'] : ['background', 'lighting'];
+        const notChanged = areas.filter(a => !picked.includes(a))
             .map(a => ({ hair: 'hairstyle, hair length and hair color', outfit: 'clothing and accessories', background: 'background and setting', lighting: 'lighting direction and color' })[a]);
         const prompt = [
             ({ person: 'Edit the provided photo of this person. This is the ONLY image to use. Keep the same person, same identity, same pose, same camera angle and framing.',
@@ -495,14 +518,15 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             ...(notChanged.length ? [`- ${notChanged.join('; ')}`] : []),
             '',
             'CHANGE ONLY:',
-            ...Object.entries(recipes).map(([e, r]) => `- ${REF_ELEMENTS[e].ko === '메이크업' ? 'Makeup' : e[0].toUpperCase() + e.slice(1)}: ${r}`),
+            ...Object.entries(recipes).filter(([e]) => e !== 'custom').map(([e, r]) => `- ${e[0].toUpperCase() + e.slice(1)}: ${r}`),
+            ...(recipes.custom ? [`- Add to the photo: ${recipes.custom.replace(/[.\s]*$/, '.')} Blend it naturally with the photo's perspective, scale and lighting.`] : []),
             '',
             subject === 'person'
                 ? 'Rules: do not alter eyelids, eye shape, face shape, nose, lips anatomy or skin texture. Do not add double eyelids. Do not copy any other person\'s facial features. Photorealistic, natural skin texture, no text or watermark.'
-                : 'Rules: change only what is listed above; do not reshape, replace or add the main subject. Photorealistic, no text or watermark.'
+                : 'Rules: change only what is listed above; do not reshape or replace the main subject and add nothing that is not listed. Photorealistic, no text or watermark.'
         ].join('\n');
         console.log(`[REF_EDIT] ok subject=${subject} elements=${Object.keys(recipes).join(',')} keep=${keep.length}`);
-        res.json({ prompt, recipes, keep, subject, elements: Object.keys(recipes) });
+        res.json({ prompt, recipes, keep, subject, elements: Object.keys(recipes), skipped, custom: recipes.custom ? custom : '', missedCustom: missedCustom ? custom : '' });
     } catch (err) {
         console.error('[REF_EDIT_FAIL]', err.message);
         res.status(err.status && err.status < 600 ? (err.status === 503 ? 503 : 502) : 500)

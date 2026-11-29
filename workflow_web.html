@@ -259,7 +259,7 @@
       </div>
 
       <div class="pipeline-container">
-        <!-- 직접 만들기: 화면(메뉴) 순서 그대로 -->
+        <!-- 직접 만들기: 프롬프트 → 이미지 → 영상 (배경 지우기는 필요할 때만 쓰는 도구라 흐름에서 뺌) -->
         <div class="pipeline-row">
           <div class="pipeline-label">Create</div>
           <div class="pipeline-nodes">
@@ -278,13 +278,6 @@
               <div class="p-dot-flow step-2"></div>
             </div>
             <div class="p-node flow-active flow-delay-3" data-step="3">
-              <div class="p-node-icon"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88M14.47 14.48 20 20M8.12 8.12 12 12"/></svg></div>
-              <div class="p-node-text">배경 지우기</div>
-            </div>
-            <div class="p-connector">
-              <div class="p-dot-flow step-3"></div>
-            </div>
-            <div class="p-node flow-active flow-delay-4" data-step="4">
               <div class="p-node-icon"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m22 8-6 4 6 4V8Z"/></svg></div>
               <div class="p-node-text">영상</div>
             </div>

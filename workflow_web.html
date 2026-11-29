@@ -800,6 +800,7 @@
         <!-- RIGHT: 05 LAYERS + 06 OUTPUT -->
         <div class="lab-right">
           <div class="lab-actions" id="lab-actions">
+            <select id="param-output-mode" class="lab-select lab-output-mode" title="출력 형식" aria-label="출력 형식"></select>
             <button class="btn-skills" id="engineer-btn">적용 후 프롬프트 생성</button>
             <button id="save-preset-btn" class="save-icon-btn" title="현재 설정을 프리셋으로 저장">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -844,8 +845,6 @@
             </div>
             <div class="output-toolbar"
               style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0 4px;">
-              <select id="param-output-mode" class="lab-select" title="출력 형식"
-                style="width: auto; max-width: 100%; height: 30px; padding: 0 8px; font-size: 0.72rem;"></select>
               <button class="btn-copy" id="send-to-studio-btn"
                 style="border-color: var(--skills-cyan); color: var(--skills-cyan);">이 프롬프트로 이미지 생성 →</button>
             </div>

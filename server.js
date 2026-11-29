@@ -412,9 +412,9 @@ const LIGHT_PRESET_IDS = ['natural', 'soft', 'hard', 'direct-flash', 'rim', 'rem
 //    핵심: 두 사진을 한 모델 호출에 같이 넣지 않는다. 참고 사진은 고른 요소의 '레시피'만,
 //    기준 사진은 '지킬 특징'만 따로 읽어서, 얼굴(쌍꺼풀·얼굴형 등)이 섞여 들어갈 통로를 없앤다.
 const REF_ELEMENTS = {
-    makeup: { ko: '메이크업', recipe: 'the MAKEUP only: base finish (matte/dewy/satin), skin tone correction, brows color and fill style, eyeshadow colors and exact placement, eyeliner shape, mascara/lashes, blush color and placement, contour/highlight placement, lip color, finish and lip shape of the application (overline or not). Describe as applicable products/colors/placement. NEVER describe eye shape, eyelids (single/double), face shape, nose or lip anatomy.' },
-    outfit: { ko: '의상', recipe: 'the OUTFIT only: every visible garment and accessory, colors, materials/fabric, fit and silhouette, length, neckline, patterns, layering, shoes if visible. NEVER describe the wearer body or face.' },
-    hair: { ko: '헤어', recipe: 'the HAIRSTYLE only: length, cut, layers, bangs/fringe, parting, volume, texture (straight/wave/curl), color and highlights, styling (tucked, tied, braided). NEVER describe the face.' },
+    makeup: { ko: '메이크업', recipe: 'the MAKEUP only, written in three labelled parts. "Base:" skin finish (matte / semi-matte / dewy), coverage, blush color and exact placement, contour or highlight placement. "Eyes:" eyeshadow colors by precise name (e.g. rose-beige, warm taupe) and how far they spread, eyeliner style (tightlining, winged, smudged lower line) and where it sits, lashes, eyebrow makeup color and fill. "Lips:" color by precise name (e.g. muted rose-red, not just red), saturation, finish (matte / satin / gloss), edge (sharp or blurred), gradient. Separate makeup effects from natural features: NEVER describe eye shape, eyelids (single/double), face shape, nose or lip anatomy.' },
+    outfit: { ko: '의상', recipe: 'the OUTFIT only, written in two labelled parts. "Clothing:" garment type, color, fabric and its sheen (matte / satin), fit, strap width (spaghetti / medium / wide), neckline construction (scoop, square, V, cowl / draped, halter), folds, length, sleeves, layering. "Accessories:" each necklace, earring, bag or other item with material, color, size, chain length (choker / collarbone / mid-chest), pendant shape and size, exact position. Describe the garment shape, never the wearer body.' },
+    hair: { ko: '헤어', recipe: 'the HAIRSTYLE only: color, length relative to the body (chin / shoulder / chest / waist), parting position (center / left / right / none), bangs (none, straight, curtain, side-swept), volume at the roots, texture (straight / wavy / curly), shine level (matte / natural / glossy), and how the hair falls on EACH side (in front of the shoulder, behind the shoulder, tucked behind the ear). Never describe the face.' },
     background: { ko: '배경', recipe: 'the BACKGROUND/SETTING only: location type, objects, materials, depth, time of day, weather, how blurred it is. Ignore all people.' },
     lighting: { ko: '조명', recipe: 'the LIGHTING only: key light direction relative to camera (front/left/right/behind, high/low), softness, contrast, color temperature, rim/back light, practical lights, shadows on the subject.' },
     features: { ko: '이목구비', recipe: 'the FACIAL FEATURES as shapes only: eye shape and size, eyelid type (single / double / inner double and crease height), outer eye corner angle, eyebrow shape and thickness, nose shape (bridge height, tip, nostril width), lip shape and fullness. NEVER name or identify the person and never mention age, ethnicity, skin, face outline or hair.' },
@@ -428,7 +428,7 @@ async function groqVisionJSON(systemPrompt, image, userText) {
     for (const key of keys) {
         for (const model of VISION_MODELS) {
             const body = {
-                model, temperature: 0.2, max_completion_tokens: 1200, response_format: { type: 'json_object' },
+                model, temperature: 0.2, max_completion_tokens: 1800, response_format: { type: 'json_object' },
                 messages: [
                     { role: 'system', content: systemPrompt },
                     { role: 'user', content: [{ type: 'text', text: userText }, { type: 'image_url', image_url: { url: image } }] }
@@ -475,7 +475,8 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 const off = Object.keys(other).filter(k => !picked.includes(k)).map(k => other[k]);
                 return off.length ? [`Each recipe describes ONLY its own element. Never mention ${off.join(', ')} - those stay as in the other photo.`] : [];
             })(),
-            ...picked.filter(e => e !== 'custom').map(e => `- ${e}: describe ${REF_ELEMENTS[e].recipe} 1-3 concise English sentences, concrete colors and placements.`),
+            'Describe only details you can directly see. No vague aesthetic words (elegant, stylish, chic). Do not invent details that are hidden or cropped; if a detail is unclear, write it with "(uncertain)".',
+            ...picked.filter(e => e !== 'custom').map(e => `- ${e}: describe ${REF_ELEMENTS[e].recipe} 2-5 precise English sentences with exact colors, shapes, positions and proportions.`),
             ...(picked.includes('custom') ? [
                 `- custom: the user wants to take this from the reference photo (written by the user, may be Korean): "${custom}".`,
                 '  Find that thing in the reference photo and describe it in English so it can be added to another photo: what it is, size relative to the frame, colors, materials/fur/markings, shape, pose or angle. If the user also wrote where to put it (e.g. "왼쪽에" = on the left), end with "Place it: <position in English>".',
@@ -490,6 +491,8 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             'First decide what the main subject is: "person", "animal", "object" or "scene" (no clear subject).',
             'Never identify or name a person. Be precise and visual.',
             `Return ONLY JSON: {"subject": "person|animal|object|scene", "keep": [8-14 short English phrases]} covering these areas where they exist: ${keepAreas.join(', ')}.`,
+            ...(['hair', 'outfit', 'makeup', 'background', 'lighting'].filter(e => picked.includes(e)).length
+                ? [`Do NOT mention these at all, they will be replaced: ${['hair', 'outfit', 'makeup', 'background', 'lighting'].filter(e => picked.includes(e)).map(e => ({ hair: 'hair or bangs', outfit: 'clothing, shoulders, neckline or accessories', makeup: 'makeup', background: 'background', lighting: 'lighting' })[e]).join('; ')}.`] : []),
             picked.includes('features')
                 ? 'If subject is person, for the face include ONLY: face shape and jawline, forehead and hairline, skin tone and texture, distinctive marks (moles, freckles). Do NOT list eyes, eyelids, eyebrows, nose or lips - those will be replaced.'
                 : 'If subject is person, always include for the face: eyelid type (single/double/inner double), eye shape and size, eyebrow shape, nose shape, lip shape and fullness, face shape and jawline, skin tone and texture, distinctive marks (e.g. "monolid eyes with no double eyelid crease", "oval face with soft jawline").',
@@ -503,7 +506,16 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             groqVisionJSON(refSystem, reference, 'Extract only the requested recipes as JSON.'),
             groqVisionJSON(baseSystem, base, 'List what must be preserved as JSON.')
         ]);
-        const keep = cleanList(baseJ.keep, 16);
+        // 바꾸기로 한 요소가 '지킬 목록'에 섞이면 서로 부딪힘 (예: 헤어를 바꾸는데 '짧은 흑발 유지') → 서버에서 한 번 더 거름
+        const CLASH = {
+            hair: /\b(hair|bangs?|fringe|parting|ponytail|braid|bun)\b/i,
+            outfit: /\b(shirt|top|dress|cloth(es|ing)?|outfit|garment|shoulders?|neckline|straps?|jacket|sleeves?|collar|necklace|earrings?|bracelet|jewel(le)?ry|accessor(y|ies)|bare)\b/i,
+            makeup: /\b(makeup|make-up|lipstick|lip color|eyeliner|mascara|eyeshadow|blush|foundation)\b/i,
+            background: /\b(background|backdrop|wall|door|room|indoor|outdoor|setting)\b/i,
+            lighting: /\b(lighting|lit|shadows?|sunlight|daylight|backlight|rim light|key light|light source)\b/i,   // 'light skin'은 남김
+            features: /\b(eyes?|eyelids?|eyebrows?|brows?|nose|lips?|mouth|crease)\b/i
+        };
+        const keep = cleanList(baseJ.keep, 16).filter(k => !picked.some(e => CLASH[e] && CLASH[e].test(k)));
         const subject = ['person', 'animal', 'object', 'scene'].includes(baseJ.subject) ? baseJ.subject : 'person';
         // 기준 사진에 맞지 않는 요소는 뺌 (자전거 사진에 메이크업 등)
         const FITS = { makeup: ['person'], hair: ['person'], features: ['person'], outfit: ['person', 'animal'] };
@@ -514,7 +526,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             return res.status(422).json({ error: `기준 사진이 ${SUBJ_KO[subject]} 사진이라 고른 요소를 적용할 수 없어요. 배경·조명·색감·기타는 쓸 수 있어요.`, subject, skipped });
         }
         const recipes = {};
-        for (const e of usable) if (typeof refJ[e] === 'string' && refJ[e].trim()) recipes[e] = refJ[e].trim().slice(0, 700);
+        for (const e of usable) if (typeof refJ[e] === 'string' && refJ[e].trim()) recipes[e] = refJ[e].trim().slice(0, 1100);
         if (usable.includes('custom') && !recipes.custom && Object.keys(recipes).length === 0) {
             const c = custom.slice(-1).charCodeAt(0) - 0xac00;
             const eul = c >= 0 && c <= 11171 ? (c % 28 ? '을' : '를') : '을(를)';
@@ -544,7 +556,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             subject === 'person' && recipes.features
                 ? 'Rules: change the eyes, eyelids, eyebrows, nose and lips exactly as described under Features, blended naturally into this face. Keep the face shape, jawline, skin tone and texture, hairline and head proportions of the provided photo. Photorealistic, natural skin texture, no text or watermark.'
                 : subject === 'person'
-                ? 'Rules: do not alter eyelids, eye shape, face shape, nose, lips anatomy or skin texture. Do not add double eyelids. Do not copy any other person\'s facial features. Photorealistic, natural skin texture, no text or watermark.'
+                ? 'Rules: do not alter eyelids, eye shape, face shape, nose, lips anatomy or skin texture. Do not slim, sharpen or reshape the face, jaw or nose. Do not add double eyelids. Do not copy any other person\'s facial features.' + (recipes.makeup ? ' Apply the makeup onto the existing eyes and eyelids without enlarging the eyes or adding creases.' : '') + ' Photorealistic, natural skin texture, no text or watermark.'
                 : 'Rules: change only what is listed above; do not reshape or replace the main subject and add nothing that is not listed. Photorealistic, no text or watermark.'
         ].join('\n');
         console.log(`[REF_EDIT] ok subject=${subject} elements=${Object.keys(recipes).join(',')} keep=${keep.length}`);

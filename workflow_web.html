@@ -13,6 +13,7 @@
     href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&display=swap"
     rel="stylesheet">
   <link rel="stylesheet" href="style.css?v=20260319">
+  <link rel="stylesheet" href="unslop.css">
   <link rel="icon" href="ico/favicon.ico" type="image/x-icon">
   <script>
     // [PRE-RENDER] 테마 즉시 감지 및 적용 (깜빡임 방지)
@@ -52,17 +53,17 @@
           <span id="server-dot"
             style="width: 6px; height: 6px; border-radius: 50%; background: var(--fg-dim); box-shadow: none; animation: pulse 2s infinite;"></span>
           <span id="server-label"
-            style="font-family: var(--font-mono); font-size: 0.65rem; color: var(--fg-dim); letter-spacing: 0.5px;">DEV</span>
+            style="font-family: var(--font-mono); font-size: 0.65rem; color: var(--fg-dim); letter-spacing: 0.5px;">Dev</span>
         </div>
         <!-- Theme (Middle) -->
         <div class="theme-control-box"
           style="border-right: 1px solid var(--border-strong); padding-right: 12px; margin-right: 12px;">
           <div class="theme-slider-container">
-            <span class="theme-icon mode-dark">🌙</span>
+            <span class="theme-icon mode-dark"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span>
             <input type="range" id="theme-slider" min="0" max="2" step="1" value="1">
-            <span class="theme-icon mode-light">☀️</span>
+            <span class="theme-icon mode-light"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></span>
           </div>
-          <div id="theme-current-label" class="theme-label-mono">AUTO</div>
+          <div id="theme-current-label" class="theme-label-mono">Auto</div>
         </div>
         <!-- Auth (Far-Right) -->
         <div id="user-auth-area">
@@ -71,7 +72,7 @@
           <div id="user-profile" style="display: none; align-items: center; gap: 10px;">
             <div style="text-align: right; line-height: 1.1;">
               <div id="user-name-display" class="label-mono"
-                style="font-size: 0.65rem; color: var(--fg); font-weight: 700;">USER</div>
+                style="font-size: 0.65rem; color: var(--fg); font-weight: 700;">User</div>
               <button type="button" id="logout-btn" class="label-mono"
                 style="font-size: 0.55rem; color: var(--fg-dim); border: 0; background: transparent; cursor: pointer;">로그아웃</button>
             </div>
@@ -259,7 +260,7 @@
       <div class="pipeline-container">
         <!-- Pipeline 1: Prompt Engineering -->
         <div class="pipeline-row">
-          <div class="pipeline-label">PROMPT ENGINE</div>
+          <div class="pipeline-label">Prompt engine</div>
           <div class="pipeline-nodes">
             <div class="p-node flow-active" data-step="1">
               <div class="p-node-icon">
@@ -305,7 +306,7 @@
 
         <!-- Pipeline 2: Audio STT -->
         <div class="pipeline-row" style="display: none;">
-          <div class="pipeline-label">AUDIO STT</div>
+          <div class="pipeline-label">Audio STT</div>
           <div class="pipeline-nodes">
             <div class="p-node flow-active" data-step="1">
               <div class="p-node-icon">
@@ -349,7 +350,7 @@
 
         <!-- Pipeline 3: Video Production (Full Alignment) -->
         <div class="pipeline-row">
-          <div class="pipeline-label">Content Planning</div>
+          <div class="pipeline-label">Content planning</div>
           <div class="pipeline-nodes">
             <!-- Node 1: Planning -->
             <div class="p-node flow-active" data-step="1">
@@ -416,7 +417,7 @@
           <div class="lab-header-top">
             <div class="label-mono">01 간단한 프롬프트</div>
             <div class="preset-group">
-              <span class="preset-label">MY PRESETS:</span>
+              <span class="preset-label">My presets</span>
               <div class="preset-chips" id="preset-list">
                 <!-- 유저가 저장한 프리셋이 이곳에 동적으로 생성됨 -->
               </div>
@@ -428,10 +429,19 @@
               <line x1="12" y1="16" x2="12" y2="12"></line>
               <line x1="12" y1="8" x2="12.01" y2="8"></line>
             </svg>
-            <span>💡 <strong>로그인 안내:</strong> 개인 프리셋 저장 및 고품질 AI 생성 서버 자원 보호를 위해 로그인이 필요합니다.</span>
+            <span><strong>로그인 안내:</strong> 개인 프리셋 저장 및 고품질 AI 생성 서버 자원 보호를 위해 로그인이 필요합니다.</span>
           </div>
           <textarea id="intent-input" class="lab-textarea"
             placeholder="아이디어를 입력하세요… (e.g. : 한국인 여자, 고양이, 향수, ... )"></textarea>
+          <div class="img2prompt-bar">
+            <button type="button" id="img2prompt-btn" class="btn-copy img2prompt-btn">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></svg>
+              이미지로 시작
+            </button>
+            <span class="img2prompt-hint">사진을 넣거나 이 영역에 끌어다 놓으면 프롬프트와 02~04 설정을 채워 드려요</span>
+            <input type="file" id="img2prompt-file" accept="image/jpeg,image/png,image/webp" hidden>
+            <img id="img2prompt-thumb" class="img2prompt-thumb" alt="분석한 사진" hidden>
+          </div>
         </div>
 
         <!-- LEFT: PARAMETERS -->
@@ -645,10 +655,10 @@
                     <circle cx="100" cy="100" r="56" class="lt-ring lt-ring-inner"></circle>
                     <line x1="100" y1="16" x2="100" y2="184" class="lt-axis"></line>
                     <line x1="16" y1="100" x2="184" y2="100" class="lt-axis"></line>
-                    <text x="100" y="12" class="lt-tick">BACK 180°</text>
+                    <text x="100" y="12" class="lt-tick">Back 180°</text>
                     <text x="150" y="95" class="lt-tick">R 90°</text>
                     <text x="50" y="95" class="lt-tick">L 270°</text>
-                    <g class="lt-camera" transform="translate(100 196)"><rect x="-12" y="-9" width="24" height="9" rx="2"></rect><text y="-12" class="lt-tick">CAMERA 0°</text></g>
+                    <g class="lt-camera" transform="translate(100 196)"><rect x="-12" y="-9" width="24" height="9" rx="2"></rect><text y="-12" class="lt-tick">Camera 0°</text></g>
                     <g class="lt-subject"><ellipse cx="100" cy="100" rx="13" ry="12"></ellipse><path d="M96 111 L100 117 L104 111 Z"></path></g>
                     <text x="103" y="64" class="lt-tick lt-dist-tick" text-anchor="start">1m</text>
                     <text x="103" y="43" class="lt-tick lt-dist-tick" text-anchor="start">3m</text>
@@ -757,7 +767,7 @@
                 <polyline points="17 21 17 13 7 13 7 21" />
                 <polyline points="7 3 7 8 15 8" />
               </svg>
-              <span>SAVE</span>
+              <span>Save</span>
             </button>
           </div>
         <!-- 05 ENGINEERING LAYERS -->
@@ -886,7 +896,7 @@
               <img id="image-upload-preview" src=""
                 style="display: block; width: 64px; height: 64px; object-fit: cover; border-radius: 6px;">
               <button id="image-file-remove"
-                style="position: absolute; top: -8px; right: -8px; background: #ff4444; color: white; border: none; border-radius: 50%; width: 22px; height: 22px; font-size: 11px; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 4px rgba(0,0,0,0.3);">✕</button>
+                style="position: absolute; top: -8px; right: -8px; background: #ff4444; color: white; border: none; border-radius: 50%; width: 22px; height: 22px; font-size: 11px; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 4px rgba(0,0,0,0.3);">×</button>
             </div>
           </div>
 
@@ -912,14 +922,14 @@
           </div>
           <!-- Post-Generation Choices -->
           <div id="post-gen-choices" style="display: none; margin-top: 16px; flex-direction: column; gap: 12px; padding: 20px; background: rgba(147, 112, 219, 0.03); border: 1.5px dashed var(--skills-purple); border-radius: 12px; animation: slideInUp 0.3s ease;">
-            <div style="font-size: 0.85rem; font-weight: 600; color: var(--fg); text-align: center; margin-bottom: 4px;">🎨 결과 이미지가 준비되었습니다!</div>
+            <div style="font-size: 0.85rem; font-weight: 600; color: var(--fg); text-align: center; margin-bottom: 4px;">결과 이미지가 준비되었습니다!</div>
             <div style="font-size: 0.75rem; color: var(--fg-muted); text-align: center; margin-bottom: 12px;">이 이미지를 시작 프레임으로 영상을 만드시겠습니까?</div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
               <button id="btn-choice-video" class="btn-skills" style="background: var(--skills-purple); border: none; font-size: 0.85rem; height: 42px; display: flex; align-items: center; justify-content: center; gap: 6px;">
-                🎬 영상 만들기
+                영상 만들기
               </button>
               <button id="btn-choice-image" class="btn-skills secondary" style="font-size: 0.85rem; height: 42px; display: flex; align-items: center; justify-content: center; border-color: var(--border-strong);">
-                🖼️ 이미지만 사용
+                이미지만 사용
               </button>
             </div>
           </div>
@@ -943,7 +953,7 @@
           AI Video Studio
           <span class="badge"
             style="background: rgba(147, 112, 219, 0.1); color: var(--skills-purple); border: 1px solid rgba(147, 112, 219, 0.2); font-size: 10px; padding: 2px 8px; border-radius: 4px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; transform: translateY(12px); line-height: 1;">
-            BETA</span>
+            Beta</span>
         </h2>
       </div>
 
@@ -951,7 +961,7 @@
         style="display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 40px; margin-top: 24px;">
 
         <div class="video-controls">
-          <div class="label-mono">VIDEO GENERATION SETTINGS</div>
+          <div class="label-mono">Video generation settings</div>
 
           <div class="studio-prompt-container"
             style="margin-top: 16px; display: flex; flex-direction: column; gap: 12px;">
@@ -984,7 +994,7 @@
             </div>
 
             <div class="video-frame-settings" style="margin-top: 16px;">
-              <div class="label-mono" style="font-size: 0.7rem; color: var(--fg-dim); margin-bottom: 6px;">REFERENCE IMAGES · 최대 7장</div>
+              <div class="label-mono" style="font-size: 0.7rem; color: var(--fg-dim); margin-bottom: 6px;">Reference images · 최대 7장</div>
               <p class="vref-hint">첨부 이미지의 번호를 누르면 프롬프트에 참조가 삽입됩니다.</p>
               <input type="file" id="video-ref-file" accept="image/jpeg,image/png,image/webp" multiple style="display: none;">
               <div id="video-ref-grid" class="vref-grid" aria-live="polite"></div>
@@ -996,13 +1006,13 @@
           </div>
           <button id="generate-video-btn" class="btn-skills secondary btn-video"
             style="width: 100%; font-size: 1.05rem; padding: 16px; height: auto; margin-top: 12px;">
-            🎬 AI 비디오 생성하기
+            AI 비디오 생성하기
           </button>
           <p id="video-permission-hint" class="vref-hint" hidden>영상 생성은 관리자에게 승인받은 Google 계정으로 사용할 수 있습니다.</p>
         </div>
 
         <div class="studio-output" style="height: 100%; display: flex; flex-direction: column;">
-          <div class="label-mono">GENERATED VIDEO</div>
+          <div class="label-mono">Generated video</div>
           <div class="visualizer-output" id="video-result-box"
             style="flex: 1; min-height: 320px; margin-top: 16px; display: flex; align-items: center; justify-content: center; background: var(--input-bg); border-radius: 8px; border: 1px solid var(--border); overflow: hidden; position: relative; background-color: #000;">
             <div id="video-placeholder"
@@ -1132,7 +1142,7 @@
           style="display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-top: 16px;"></div>
 
         <div id="ap-final" style="display: none; margin-top: 20px; text-align: center;">
-          <div class="label-mono" style="margin-bottom: 8px;">🎬 완성본</div>
+          <div class="label-mono" style="margin-bottom: 8px;">완성본</div>
           <video id="ap-final-player" controls playsinline muted
             style="max-width: 100%; max-height: 520px; border-radius: 10px; background: #000;"></video>
           <audio id="ap-final-voice" preload="auto" style="display: none;"></audio>
@@ -1144,13 +1154,13 @@
       <!-- ===== 탭 바 ===== -->
       <div class="vps-tab-bar"
         style="display: flex; gap: 4px; margin-top: 20px; overflow-x: auto; padding-bottom: 2px;">
-        <button class="vps-tab active" data-vps-tab="concept">🎨 컨셉 기획서</button>
-        <button class="vps-tab" data-vps-tab="storyboard">📋 스토리보드</button>
-        <button class="vps-tab" data-vps-tab="shotlist">🎥 숏 리스트</button>
-        <button class="vps-tab" data-vps-tab="bgm">🎵 BGM 추천</button>
-        <button class="vps-tab" data-vps-tab="subtitle">🎬 자막 생성</button>
-        <button class="vps-tab" data-vps-tab="seo">🏷️ 제목/태그 추천</button>
-        <button class="vps-tab" data-vps-tab="tts">🎙️ TTS 음성</button>
+        <button class="vps-tab active" data-vps-tab="concept">컨셉 기획서</button>
+        <button class="vps-tab" data-vps-tab="storyboard">스토리보드</button>
+        <button class="vps-tab" data-vps-tab="shotlist">숏 리스트</button>
+        <button class="vps-tab" data-vps-tab="bgm">BGM 추천</button>
+        <button class="vps-tab" data-vps-tab="subtitle">자막 생성</button>
+        <button class="vps-tab" data-vps-tab="seo">제목/태그 추천</button>
+        <button class="vps-tab" data-vps-tab="tts">TTS 음성</button>
       </div>
 
       <!-- ===== 탭 1: 자막 생성 (기존) ===== -->
@@ -1158,9 +1168,9 @@
         <div class="video-suite-grid"
           style="display: grid; grid-template-columns: 1fr 1.5fr; gap: 32px; margin-top: 24px;">
           <div class="lab-card" style="height: fit-content;">
-            <div class="label-mono">AUDIO & TIMELINE SETTINGS</div>
+            <div class="label-mono">Audio & timeline settings</div>
             <div class="input-source-toggle" style="margin-top: 16px; display: flex; gap: 8px;">
-              <button class="chip active" id="btn-source-text" data-source="text">AI GENERATION (대본)</button>
+              <button class="chip active" id="btn-source-text" data-source="text">AI generation (대본)</button>
               <button class="chip" id="btn-source-audio" data-source="audio">STT (오디오 자막파일 변환)</button>
             </div>
             <div id="audio-upload-container" style="display: none; margin-top: 20px; margin-bottom: 24px;">
@@ -1175,7 +1185,7 @@
               </div>
               <div id="selected-file-info"
                 style="margin-top: 10px; font-size: 0.7rem; color: var(--skills-purple); font-family: var(--font-mono); display: none;">
-                FILE: <span id="file-name-display">None</span>
+                File: <span id="file-name-display">None</span>
               </div>
             </div>
             <div id="subtitle-params-container" class="params-grid"
@@ -1216,7 +1226,7 @@
                 <line x1="12" y1="16" x2="12" y2="12"></line>
                 <line x1="12" y1="8" x2="12.01" y2="8"></line>
               </svg>
-              <span>💡 <strong>로그인 안내:</strong> 대용량 STT 변환 및 AI 대본 생성 API 비용 방어를 위해 로그인이 필요합니다.</span>
+              <span><strong>로그인 안내:</strong> 대용량 STT 변환 및 AI 대본 생성 API 비용 방어를 위해 로그인이 필요합니다.</span>
             </div>
             <div id="subtitle-intent-container" class="param-group" style="width: 100%; margin-top: 20px;">
               <label>영상 주제 및 핵심 내용 (필수)</label>
@@ -1228,14 +1238,14 @@
               <input type="text" id="param-sub-context" class="lab-input-small" placeholder="예) 영화 예고편 감성, 코믹한 나레이션">
             </div>
             <button class="btn-skills secondary" id="sub-gen-btn" style="width: 100%; height: 50px; font-weight: 700;">
-              GENERATE VIDEO TIMELINE
+              Generate video timeline
             </button>
           </div>
           <div class="lab-output">
             <div class="visualizer-output"
               style="height: 100%; min-height: 280px; border: 1px solid var(--border-strong);">
               <div class="output-header" style="padding: 12px 20px; border-bottom: 1px solid var(--border-strong);">
-                <div class="label-mono">TIMELINE DATA (SCRIPTS / TIME CODES)</div>
+                <div class="label-mono">Timeline data (scripts / time codes)</div>
                 <div style="display: flex; gap: 10px;">
                   <button class="btn-copy" id="copy-sub-btn">복사</button>
                   <button class="btn-copy" id="download-srt-btn"
@@ -1256,7 +1266,7 @@
         <div class="video-suite-grid"
           style="display: grid; grid-template-columns: 1fr 1.5fr; gap: 32px; margin-top: 24px;">
           <div class="lab-card" style="height: fit-content;">
-            <div class="label-mono">📋 STORYBOARD GENERATOR</div>
+            <div class="label-mono">Storyboard generator</div>
             <div class="param-group" style="width: 100%; margin-top: 20px;">
               <label>영상 대본 또는 주제 (필수)</label>
               <textarea id="vps-storyboard-input" class="lab-input-small" rows="5"
@@ -1282,7 +1292,7 @@
             <div class="visualizer-output"
               style="height: 100%; min-height: 280px; border: 1px solid var(--border-strong);">
               <div class="output-header" style="padding: 12px 20px; border-bottom: 1px solid var(--border-strong);">
-                <div class="label-mono">STORYBOARD OUTPUT</div>
+                <div class="label-mono">Storyboard output</div>
                 <button class="btn-copy vps-copy-btn" data-target="vps-storyboard-output">복사</button>
               </div>
               <div class="output-block" id="vps-storyboard-output"
@@ -1299,7 +1309,7 @@
         <div class="video-suite-grid"
           style="display: grid; grid-template-columns: 1fr 1.5fr; gap: 32px; margin-top: 24px;">
           <div class="lab-card" style="height: fit-content;">
-            <div class="label-mono">🎥 SHOT LIST GENERATOR</div>
+            <div class="label-mono">Shot list generator</div>
             <div class="param-group" style="width: 100%; margin-top: 20px;">
               <label>촬영할 영상의 대본 또는 시나리오 (필수)</label>
               <textarea id="vps-shotlist-input" class="lab-input-small" rows="5"
@@ -1324,7 +1334,7 @@
             <div class="visualizer-output"
               style="height: 100%; min-height: 280px; border: 1px solid var(--border-strong);">
               <div class="output-header" style="padding: 12px 20px; border-bottom: 1px solid var(--border-strong);">
-                <div class="label-mono">SHOT LIST OUTPUT</div>
+                <div class="label-mono">Shot list output</div>
                 <button class="btn-copy vps-copy-btn" data-target="vps-shotlist-output">복사</button>
               </div>
               <div class="output-block" id="vps-shotlist-output"
@@ -1341,7 +1351,7 @@
         <div class="video-suite-grid"
           style="display: grid; grid-template-columns: 1fr 1.5fr; gap: 32px; margin-top: 24px;">
           <div class="lab-card" style="height: fit-content;">
-            <div class="label-mono">🏷️ VIDEO SEO OPTIMIZER</div>
+            <div class="label-mono">Video SEO optimizer</div>
             <div class="param-group" style="width: 100%; margin-top: 20px;">
               <label>영상 주제 또는 내용 요약 (필수)</label>
               <textarea id="vps-seo-input" class="lab-input-small" rows="4" style="resize: vertical; min-height: 80px;"
@@ -1365,7 +1375,7 @@
             <div class="visualizer-output"
               style="height: 100%; min-height: 280px; border: 1px solid var(--border-strong);">
               <div class="output-header" style="padding: 12px 20px; border-bottom: 1px solid var(--border-strong);">
-                <div class="label-mono">SEO PACKAGE OUTPUT</div>
+                <div class="label-mono">SEO package output</div>
                 <button class="btn-copy vps-copy-btn" data-target="vps-seo-output">복사</button>
               </div>
               <div class="output-block" id="vps-seo-output"
@@ -1382,7 +1392,7 @@
         <div class="video-suite-grid"
           style="display: grid; grid-template-columns: 1fr 1.5fr; gap: 32px; margin-top: 24px;">
           <div class="lab-card" style="height: fit-content;">
-            <div class="label-mono">🎙️ SUPERTONIC 3 TTS</div>
+            <div class="label-mono">Supertonic 3 TTS</div>
             <div class="param-group" style="width: 100%; margin-top: 20px;">
               <label for="vps-tts-input">읽을 문장 (필수)</label>
               <textarea id="vps-tts-input" class="lab-input-small" rows="5" maxlength="2000" style="resize: vertical; min-height: 110px;"
@@ -1416,7 +1426,7 @@
             <div class="visualizer-output"
               style="height: 100%; min-height: 280px; border: 1px solid var(--border-strong);">
               <div class="output-header" style="padding: 12px 20px; border-bottom: 1px solid var(--border-strong);">
-                <div class="label-mono">VOICE OUTPUT</div>
+                <div class="label-mono">Voice output</div>
                 <a id="vps-tts-download" class="btn-copy" style="display: none; text-decoration: none;" download="ai-voice.wav">WAV 다운로드</a>
               </div>
               <div style="padding: 20px; display: flex; flex-direction: column; gap: 14px;">
@@ -1438,7 +1448,7 @@
         <div class="video-suite-grid"
           style="display: grid; grid-template-columns: 1fr 1.5fr; gap: 32px; margin-top: 24px;">
           <div class="lab-card" style="height: fit-content;">
-            <div class="label-mono">🎵 BGM & SFX ADVISOR</div>
+            <div class="label-mono">BGM & SFX advisor</div>
             <div class="param-group" style="width: 100%; margin-top: 20px;">
               <label>영상 내용 또는 장면 설명 (필수)</label>
               <textarea id="vps-bgm-input" class="lab-input-small" rows="4" style="resize: vertical; min-height: 80px;"
@@ -1471,7 +1481,7 @@
             <div class="visualizer-output"
               style="height: 100%; min-height: 280px; border: 1px solid var(--border-strong);">
               <div class="output-header" style="padding: 12px 20px; border-bottom: 1px solid var(--border-strong);">
-                <div class="label-mono">BGM & SFX RECOMMENDATIONS</div>
+                <div class="label-mono">BGM & SFX recommendations</div>
                 <button class="btn-copy vps-copy-btn" data-target="vps-bgm-output">복사</button>
               </div>
               <div class="output-block" id="vps-bgm-output"
@@ -1488,7 +1498,7 @@
         <div class="video-suite-grid"
           style="display: grid; grid-template-columns: 1fr 1.5fr; gap: 32px; margin-top: 24px;">
           <div class="lab-card" style="height: fit-content;">
-            <div class="label-mono">🎨 VIDEO CONCEPT BRIEF</div>
+            <div class="label-mono">Video concept brief</div>
             <div class="param-group" style="width: 100%; margin-top: 20px;">
               <label>영상 아이디어 또는 주제 (필수)</label>
               <textarea id="vps-concept-input" class="lab-input-small" rows="4"
@@ -1512,7 +1522,7 @@
             <div class="visualizer-output"
               style="height: 100%; min-height: 280px; border: 1px solid var(--border-strong);">
               <div class="output-header" style="padding: 12px 20px; border-bottom: 1px solid var(--border-strong);">
-                <div class="label-mono">CONCEPT BRIEF OUTPUT</div>
+                <div class="label-mono">Concept brief output</div>
                 <button class="btn-copy vps-copy-btn" data-target="vps-concept-output">복사</button>
               </div>
               <div class="output-block" id="vps-concept-output"
@@ -1527,16 +1537,16 @@
       <!-- ===== 통합 기획서 내보내기 ===== -->
       <div class="vps-export-bar"
         style="margin-top: 40px; padding-top: 24px; border-top: 1px dashed var(--border-strong); display: flex; flex-direction: column; align-items: center; gap: 16px;">
-        <div class="label-mono" style="margin: 0;">EXPORT FULL MASTERPLAN (통합 기획서 내보내기)</div>
+        <div class="label-mono" style="margin: 0;">Export full masterplan (통합 기획서 내보내기)</div>
         <p style="font-size: 0.8rem; color: var(--fg-dim); margin: 0; text-align: center;">지금까지 생성된 6개의결과(컨셉, 스토리보드,
           숏리스트, BGM, 자막, SEO)를<br>하나의 문서로 합쳐서 다운로드합니다.</p>
         <div class="vps-export-actions" style="display: flex; gap: 16px;">
           <button class="btn-skills secondary" id="btn-export-txt" style="padding: 12px 24px; font-weight: 700;">
-            📝 텍스트(.txt) 저장
+            텍스트(.txt) 저장
           </button>
           <button class="btn-skills secondary" id="btn-export-pdf"
             style="padding: 12px 24px; font-weight: 700; background: var(--skills-purple); color: #fff; border-color: var(--skills-purple);">
-            🖨️ PDF 저장
+            PDF 저장
           </button>
         </div>
       </div>
@@ -1555,7 +1565,7 @@
 
       <div class="status-grid">
         <div class="status-card">
-          <span class="status-label">API LATENCY</span>
+          <span class="status-label">API latency</span>
           <div class="status-value-row">
             <span class="status-value" id="stat-latency">--ms</span>
             <span class="status-trend up" id="stat-latency-trend">Stable</span>
@@ -1566,7 +1576,7 @@
         </div>
 
         <div class="status-card">
-          <span class="status-label">SERVER UPTIME</span>
+          <span class="status-label">Server uptime</span>
           <div class="status-value-row">
             <span class="status-value" id="stat-uptime">00:00:00</span>
             <span class="status-trend" id="stat-boot-time">Booting...</span>
@@ -1577,7 +1587,7 @@
         </div>
 
         <div class="status-card">
-          <span class="status-label">AI ENGINE STATUS</span>
+          <span class="status-label">AI engine status</span>
           <div class="status-value-row">
             <span class="status-value" id="stat-cluster-status">CONNECTING...</span>
             <span class="status-trend">Active Node</span>
@@ -1600,7 +1610,7 @@
   <footer>
     <div class="container footer-inner">
       <div class="footer-bottom">
-        <p>© 2026 AI_PROD_OS. Built for Enterprise Production Efficiency.</p>
+        <p>© 2026 AI_PROD_OS</p>
         <div class="footer-links">
           <a href="#system-status">Status</a>
           <a href="https://sprightly-peony-cd78eb.netlify.app/" target="_blank">Portfolio</a>
@@ -1613,7 +1623,7 @@
   <div id="custom-modal" class="modal-backdrop">
     <div class="modal-content">
       <div class="modal-header">
-        <span class="modal-icon">⚠️</span>
+        <span class="modal-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></svg></span>
         <h3 id="modal-title">알림</h3>
       </div>
       <div class="modal-body">

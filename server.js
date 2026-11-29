@@ -232,6 +232,7 @@ app.use('/api/spicy-image', (req, res, next) => {
     next();
 }, express.json({ limit: '14mb' }), spicyImageRouter(undefined, { pool, generationQuota }));
 app.use('/api/video/create', ensurePaidAccess, express.json({ limit: '32mb' }));
+app.use('/api/image-to-prompt', express.json({ limit: '8mb' }));   // 사진 1장(줄여서 보냄)
 app.use('/api', express.json({ limit: '1mb' }));
 app.use('/api/media-archive', archive.router);
 // 🔄 캐시 문제 방지: 빌드 환경에서 파일 수정 시각이 1980년으로 고정돼 브라우저가 옛 파일을 재사용하는 일이 있어
@@ -247,7 +248,8 @@ const renderMainHtml = () => {
         .replace(/src="prompt-catalog\.js"/g, `src="prompt-catalog.js?v=${ASSET_VERSION}"`)
         .replace(/href="style\.css(\?v=[^"]*)?"/g, `href="style.css?v=${ASSET_VERSION}"`)
         .replace(/src="supertonic\/tts\.js"/g, `src="supertonic/tts.js?v=${ASSET_VERSION}"`)
-        .replace(/src="lighting-lab\.js"/g, `src="lighting-lab.js?v=${ASSET_VERSION}"`);
+        .replace(/src="lighting-lab\.js"/g, `src="lighting-lab.js?v=${ASSET_VERSION}"`)
+        .replace(/href="unslop\.css"/g, `href="unslop.css?v=${ASSET_VERSION}"`);
     return MAIN_HTML;
 };
 app.get(['/', '/index.html', '/workflow_web.html'], (req, res) => {
@@ -284,7 +286,7 @@ const staticOptions = {
 for (const dir of ['assets', 'ico', 'img', 'supertonic']) {
     app.use(`/${dir}`, express.static(path.join(__dirname, dir), staticOptions));
 }
-app.get(['/script.js', '/prompt-rules.js', '/prompt-catalog.js', '/lighting-lab.js', '/style.css', '/app-view.js', '/app-view.css'], (req, res, next) => {
+app.get(['/script.js', '/prompt-rules.js', '/prompt-catalog.js', '/lighting-lab.js', '/style.css', '/unslop.css', '/app-view.js', '/app-view.css'], (req, res, next) => {
     res.set('Cache-Control', 'no-cache');
     res.sendFile(path.join(__dirname, path.basename(req.path)), { etag: false, lastModified: false }, error => {
         if (error) next(error);
@@ -391,6 +393,111 @@ function addLogServer(msg) {
 /**
  * AI 엔지니어링 API
  */
+// 🖼 이미지 → 프롬프트 (역프롬프트): Groq 비전 모델로 사진을 읽어
+//    ① 지금 고른 출력 형식의 프롬프트 ② 02 파라미터 ③ 03 조명·04 렌즈 값을 JSON으로 돌려준다.
+//    사진은 저장하지 않고 분석에만 쓴다. 실제 인물이 누구인지는 추정하지 않는다.
+const VISION_MODELS = ['qwen/qwen3.8-27b', 'meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'];
+const LIGHT_PRESET_IDS = ['natural', 'soft', 'hard', 'direct-flash', 'rim', 'rembrandt', 'butterfly', 'split', 'loop', 'neon', 'golden-hour', 'ambient', 'studio'];
+app.post('/api/image-to-prompt', ensureAuthenticated, textAiLimiter, generationQuota, async (req, res) => {
+    try {
+        const { image, mode, schema } = req.body || {};
+        const m = typeof image === 'string' && /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(image);
+        if (!m) return res.status(400).json({ error: 'JPG·PNG·WEBP 이미지가 필요합니다.' });
+        if (m[2].length > 6 * 1024 * 1024) return res.status(413).json({ error: '이미지가 너무 큽니다.' });
+        const outMode = mode === 'spec' ? 'spec' : 'zimage';
+
+        // 02 파라미터 후보: 브라우저가 보낸 {selectId: [value...]} 중 안전한 것만
+        const fields = {};
+        if (schema && typeof schema === 'object') {
+            for (const [id, values] of Object.entries(schema).slice(0, 40)) {
+                if (!/^param-[a-z0-9-]{1,40}$/.test(id) || !Array.isArray(values)) continue;
+                const vals = values.filter(v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v)).slice(0, 120);
+                if (vals.length) fields[id] = vals;
+            }
+        }
+
+        const formatRule = outMode === 'spec'
+            ? 'prompt: four short paragraphs with bold headers exactly "**Identity & Style**", "**Physical Attributes**", "**Pose & Context**", "**Technical Architecture**", then a line "# Negative Prompts" with 3-6 "- " items.'
+            : 'prompt: ONE English paragraph (70-140 words) usable directly as a text-to-image prompt: subject, appearance, clothing, pose, setting, composition and camera angle, lighting, color and mood. Concrete visual facts only.';
+        const systemPrompt = [
+            'You are a reverse prompt engineer. Look at the image and describe it so an image model can recreate a very similar picture.',
+            'Rules: describe only what is visible. Never identify or name real people, brands are fine only if clearly printed. Do not guess identity, nationality or exact age; use broad terms like "young adult". No text overlays.',
+            'Return ONLY a JSON object with keys:',
+            formatRule,
+            'intent_ko: a short Korean one-line summary of the image (max 40 chars), like "창가에 앉은 30대 남성, 오후 햇살".',
+            `params: object choosing, for each field, ONE value from its allowed list (omit a field if none fits). Fields: ${JSON.stringify(fields)}`,
+            `lighting: {preset: one of ${JSON.stringify(LIGHT_PRESET_IDS)}, azimuth: 0-359 (0=light from camera side/front, 90=frame right, 180=behind subject, 270=frame left), elevation: -90..90, intensity: 0-100, colorTemperatureK: 2000-10000 or "auto"}`,
+            'optics: {cameraType: one of ["smartphone","ccd-compact","dslr","mirrorless","cinema","film-35mm","medium-format"], focal: one of ["14","24","28","35","50","85","105","135","200"] (full-frame equivalent), aperture: one of ["1.2","1.4","1.8","2","2.8","4","5.6","8","11","16"]}',
+        ].join('\n');
+
+        const keys = [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY_2, process.env.GROQ_API_KEY_3]
+            .filter(k => k && k.length > 10 && !k.includes('your-'));
+        if (!keys.length) return res.status(503).json({ error: 'AI 키가 설정되지 않았습니다.' });
+
+        let parsed = null, lastErr = '';
+        outer: for (const key of keys) {
+            for (const model of VISION_MODELS) {
+                const body = {
+                    model,
+                    messages: [
+                        { role: 'system', content: systemPrompt },
+                        { role: 'user', content: [
+                            { type: 'text', text: 'Analyze this image and return the JSON.' },
+                            { type: 'image_url', image_url: { url: image } }
+                        ] }
+                    ],
+                    temperature: 0.3,
+                    max_completion_tokens: 1400,
+                    response_format: { type: 'json_object' }
+                };
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify(body)
+                        });
+                        if (r.status === 400 && attempt === 0 && body.response_format) { delete body.response_format; continue; } // JSON 모드 미지원 모델
+                        if (!r.ok) { lastErr = `${model} ${r.status}`; break; }
+                        const data = await r.json();
+                        let text = data.choices?.[0]?.message?.content || '';
+                        text = text.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+                        const j = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
+                        const obj = JSON.parse(j);
+                        if (obj && typeof obj.prompt === 'string' && obj.prompt.trim()) { parsed = obj; console.log(`[IMG2PROMPT] ok via ${model}`); break outer; }
+                        lastErr = `${model} empty`; break;
+                    } catch (e) { lastErr = `${model} ${e.message}`; break; }
+                }
+            }
+        }
+        if (!parsed) { console.error('[IMG2PROMPT_FAIL]', lastErr); return res.status(502).json({ error: '이미지 분석에 실패했습니다. 잠시 후 다시 시도해 주세요.' }); }
+
+        // 응답 정리: 허용 목록 밖 값은 버림
+        const params = {};
+        if (parsed.params && typeof parsed.params === 'object') {
+            for (const [id, v] of Object.entries(parsed.params)) if (fields[id] && fields[id].includes(String(v))) params[id] = String(v);
+        }
+        const num = (v, lo, hi) => Number.isFinite(+v) ? Math.min(hi, Math.max(lo, Math.round(+v))) : undefined;
+        const L = parsed.lighting || {}, O = parsed.optics || {};
+        const lighting = {
+            preset: LIGHT_PRESET_IDS.includes(L.preset) ? L.preset : undefined,
+            azimuth: num(((+L.azimuth % 360) + 360) % 360, 0, 359), elevation: num(L.elevation, -90, 90), intensity: num(L.intensity, 0, 100),
+            colorTemperatureK: L.colorTemperatureK === 'auto' ? 'auto' : num(L.colorTemperatureK, 2000, 10000)
+        };
+        const optics = {
+            cameraType: ['smartphone', 'ccd-compact', 'dslr', 'mirrorless', 'cinema', 'film-35mm', 'medium-format'].includes(O.cameraType) ? O.cameraType : undefined,
+            focal: ['14', '24', '28', '35', '50', '85', '105', '135', '200'].includes(String(O.focal)) ? String(O.focal) : undefined,
+            aperture: ['1.2', '1.4', '1.8', '2', '2.8', '4', '5.6', '8', '11', '16'].includes(String(O.aperture)) ? String(O.aperture) : undefined
+        };
+        res.json({
+            prompt: String(parsed.prompt).slice(0, 4000),
+            intent: typeof parsed.intent_ko === 'string' ? parsed.intent_ko.slice(0, 80) : '',
+            params, lighting, optics
+        });
+    } catch (err) {
+        console.error('[IMG2PROMPT_ERROR]', err.message);
+        res.status(500).json({ error: '이미지 분석 중 오류가 발생했습니다.' });
+    }
+});
+
 app.post('/api/engineer', ensureAuthenticated, textAiLimiter, generationQuota, async (req, res, next) => {
     try {
         const { intent, systemPrompt } = req.body;

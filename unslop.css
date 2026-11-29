@@ -1,0 +1,192 @@
+/* ============================================================================
+ * unslop.css — AI스러운 장식 걷어내기 (style.css 위에 덮어쓰는 층)
+ * 방향: 촬영 스튜디오 — 회색 배경지, 석고상, 텅스텐 키 라이트 하나
+ *  · 바탕·면·글자는 그래파이트 회색 단계, 강조색은 텅스텐 앰버 하나
+ *  · 그라데이션·색 번짐·글로우 제거, 대문자+넓은 자간 라벨 → 문장형
+ *  · 시그니처: 따뜻한 '키 라이트 점' (조명 컨트롤러 점 = 활성·라이브 표시)
+ * 되돌리기: workflow_web.html의 unslop.css <link> 한 줄만 지우면 원래대로
+ * Based on "unslop" by Damir Sokolovsky (@heydamir), CC BY 4.0
+ * ==========================================================================*/
+
+/* ── 2. 색: 그래파이트 회색 단계 + 앰버 하나 ─────────────────────────────── */
+:root {
+  --bg: #141415;
+  --panel: #19191b;
+  --fg: #ededed;
+  --fg-dim: #a1a1a6;
+  --fg-muted: #8b8b91;
+  --border: rgba(237, 237, 237, 0.08);
+  --border-strong: rgba(237, 237, 237, 0.14);
+  --hover: rgba(237, 237, 237, 0.04);
+  --input-bg: #1f1f21;
+  --raised: #232325;
+  --accent: #e8a33d;          /* 텅스텐 키 라이트 */
+  --accent-ink: #f0b65a;      /* 어두운 바탕 위 글자용 */
+  --on-accent: #1a1205;
+  --skills-cyan: var(--accent-ink);
+  --skills-purple: var(--fg-dim);
+  --grad-start: var(--fg);
+  --grad-end: var(--fg);
+  --ok-fg: #4cc38a;
+  --err-fg: #e5484d;
+  --font-sans: "Pretendard Variable", Pretendard, "Inter", -apple-system, system-ui, sans-serif;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+.light-mode {
+  --bg: #fafafa;
+  --panel: #ffffff;
+  --fg: #171717;
+  --fg-dim: #525252;
+  --fg-muted: #6b6b6b;
+  --border: rgba(23, 23, 23, 0.08);
+  --border-strong: rgba(23, 23, 23, 0.14);
+  --hover: rgba(23, 23, 23, 0.04);
+  --input-bg: #ffffff;
+  --raised: #f4f4f5;
+  --accent: #d48a1c;
+  --accent-ink: #a65d07;      /* 밝은 바탕 위 글자 4.5:1 이상 */
+  --on-accent: #ffffff;
+  --skills-cyan: var(--accent-ink);
+  --skills-purple: var(--fg-dim);
+  --ok-fg: #15803d;
+  --err-fg: #c81e1e;
+}
+body { background: var(--bg); color: var(--fg); font-family: var(--font-sans); }
+.mesh-bg { display: none !important; }            /* 보라·청록 번짐 제거 */
+::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+
+/* ── 5. 글자: 굵기 400~600, 대문자 자간 라벨 → 문장형 ───────────────────── */
+h1 { font-weight: 600; letter-spacing: -0.03em; line-height: 1.06; }
+h2 { font-weight: 600; letter-spacing: -0.01em; }
+.grad-text { background: none !important; -webkit-text-fill-color: currentColor !important; color: var(--fg); }
+.label-mono {
+  font-family: var(--font-sans) !important;
+  font-size: 0.8125rem !important;   /* 13px */
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  color: var(--fg-dim) !important;
+  opacity: 1 !important;
+}
+.theme-label-mono { font-family: var(--font-sans); font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--fg-muted); font-size: 0.6875rem; }
+#server-label { font-family: var(--font-sans) !important; letter-spacing: 0 !important; text-transform: lowercase; display: inline-block; }
+#server-label::first-letter { text-transform: uppercase; }
+.status-indicator { font-family: var(--font-sans); letter-spacing: 0; color: var(--fg-muted); }
+.status-indicator span[style*="skills-cyan"] { color: var(--fg-muted) !important; }
+.badge, .badge-unlimited { font-family: var(--font-sans); letter-spacing: 0; color: var(--fg-muted); }
+.hero > .badge { display: none; }                  /* 'v1.0 --stable' 알약 배지 */
+input, select, textarea, button { font-family: inherit; }
+.output-block { color: var(--fg-dim); }
+:is(.output-block, #optimized-output) { font-family: var(--font-sans); }
+.tabular, .stat-value, #ap-progress-text { font-variant-numeric: tabular-nums; }
+
+/* ── 2·7. 버튼: 그라데이션·글로우 → 단색, 강조는 주 동작 하나 ─────────────── */
+.btn-skills, .btn-big, #ap-run-btn:not(:disabled), .vps-gen-btn {
+  background: var(--fg) !important;
+  color: var(--bg) !important;
+  border: 1px solid transparent !important;
+  border-radius: 8px !important;
+  box-shadow: none !important;
+  filter: none !important;
+  font-weight: 600 !important;
+  transform: none !important;
+  transition: background-color .16s var(--ease), color .16s var(--ease), opacity .16s var(--ease) !important;
+}
+.btn-skills:hover:not(:disabled), .btn-big:hover, #ap-run-btn:not(:disabled):hover { opacity: .88; }
+.btn-skills:active:not(:disabled), .btn-big:active { transform: scale(.98) !important; }
+.btn-skills.secondary:not(:disabled), #image-upload-btn:not(:disabled) {
+  background: var(--raised) !important; color: var(--fg) !important; border: 1px solid var(--border-strong) !important;
+}
+.btn-skills:disabled, #ap-run-btn:disabled, .btn-video:disabled {
+  background: var(--raised) !important; color: var(--fg-muted) !important; border: 1px solid var(--border) !important; opacity: 1;
+}
+.btn-video:not(:disabled) { background: var(--fg) !important; color: var(--bg) !important; }
+#btn-export-pdf, [id^="btn-export"] {
+  background: var(--raised) !important; color: var(--fg) !important; border: 1px solid var(--border-strong) !important; box-shadow: none !important;
+}
+.btn-copy {
+  border: 1px solid var(--border-strong) !important; color: var(--fg-dim) !important; background: transparent !important;
+  border-radius: 6px !important; font-weight: 500 !important; transition: background-color .16s var(--ease), color .16s var(--ease) !important;
+}
+.btn-copy:hover { background: var(--hover) !important; color: var(--fg) !important; }
+.save-icon-btn { border-radius: 8px; box-shadow: none; }
+
+/* ── 2·7. 카드·패널: 번짐·글래스 제거, 얇은 선 + 면 단계 ─────────────────── */
+#autopilot-card {
+  background: var(--panel) !important;
+  border: 1px solid var(--border-strong) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+.lab-card, .lab-panel, .visualizer-output { box-shadow: none !important; }
+.ap-title h3 { font-weight: 600; }
+.ap-title .label-mono { color: var(--fg-muted) !important; font-weight: 400 !important; }
+
+/* 입력 포커스: 강조색 얇은 링 (글로우 없음) */
+.lab-select:focus, .lab-input-small:focus, .lab-textarea:focus, textarea:focus, input[type="text"]:focus {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent) !important;
+}
+:focus-visible { outline-color: var(--accent); }
+
+/* 탭: 보라 밑줄+그림자 → 글자색 + 앰버 2px 밑줄 */
+.vps-tab { transition: color .16s var(--ease), background-color .16s var(--ease) !important; }
+.vps-tab.active { color: var(--fg) !important; border-bottom: 2px solid var(--accent) !important; box-shadow: none !important; }
+.nav-link { color: var(--fg-dim); }
+.nav-link:hover { color: var(--fg); background: var(--hover); }
+
+/* 테마 슬라이더 손잡이: 보라 글로우 → 키 라이트 점 */
+#theme-slider::-webkit-slider-thumb { background: var(--accent); box-shadow: none; }
+#theme-slider::-webkit-slider-thumb:hover { transform: none; box-shadow: none; }
+#theme-slider::-moz-range-thumb { background: var(--accent); box-shadow: none; border: 0; }
+.theme-icon { display: inline-flex; color: var(--fg-muted); opacity: 1; }
+
+/* 상태 점: 글로우·깜빡임 제거 (라이브 표시만 앰버 키 라이트 점) */
+.dot, .dot.idle, .dot.processing, .dot.warning, .dot.error { box-shadow: none !important; }
+.dot.pulse, #server-dot { animation: none !important; }
+.dot.processing { background: var(--accent) !important; }
+
+/* 파이프라인 연결선: 청록→보라 그라데이션 → 얇은 회색 선 */
+.p-connector { background: var(--border-strong) !important; opacity: 1 !important; animation: none !important; }
+.p-node { box-shadow: none !important; }
+.p-node.active, .p-node.flow-active { border-color: var(--border-strong) !important; box-shadow: none !important; }
+
+/* 레이어(L1~L3), 칩 선택 상태: 면 한 단계 + 얇은 선 */
+.layer.active { box-shadow: none !important; }
+.chip.active { background: var(--raised) !important; color: var(--fg) !important; border-color: var(--border-strong) !important; box-shadow: none !important; }
+
+/* 프롬프트 랩 L1~L3 완료 표시, 06 재생성 배지 등 작은 주황은 그대로(의미 있는 강조) */
+
+/* ── 9. 움직임: hover 들썩임·무한 반복 제거 ──────────────────────────────── */
+.btn-big:hover, .btn-skills:hover, .p-node:hover, .lab-card:hover { transform: none !important; }
+.registry-item, .registry-card { transition: border-color .16s var(--ease), background-color .16s var(--ease); }
+
+/* ── 앱 화면(/app) 하단 탭 등 공통 강조색 맞춤 ───────────────────────────── */
+.app-view .app-tab.active, .app-view [aria-current="page"] { color: var(--fg); }
+
+/* 고정폭+자간 라벨 나머지 (파이프라인 줄 이름, 프리셋 라벨) */
+.pipeline-label, .preset-label {
+  font-family: var(--font-sans) !important; letter-spacing: 0 !important; text-transform: none !important;
+  font-weight: 500 !important; color: var(--fg-muted) !important; font-size: 0.8125rem !important;
+}
+/* 로그인 안내 상자: 보라 틴트 → 중립 면 + 얇은 선 */
+.auth-alert-box { background: var(--raised) !important; border: 1px solid var(--border) !important; color: var(--fg-dim) !important; }
+.auth-alert-box svg { color: var(--fg-muted); }
+
+/* 앱 화면(/app) 하단 탭: 선택 탭은 글자색 + 앰버 점 */
+html body.app-view .app-navigation a[aria-current="page"] { color: var(--fg); background: var(--raised); }
+html body.app-view .app-navigation a:focus-visible { outline-color: var(--accent); }
+
+/* 파일을 끌고 들어오면 받을 수 있는 스튜디오 카드에 표시 */
+:is(#image-studio, #video-studio).is-file-over > .lab-card { border-color: var(--accent) !important; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent) !important; }
+
+
+/* 01 · 이미지로 시작 */
+.img2prompt-bar { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+.img2prompt-btn { display: inline-flex !important; align-items: center; gap: 8px; height: 36px; padding: 0 14px !important; }
+.img2prompt-hint { font-size: .8125rem; color: var(--fg-muted); }
+.img2prompt-thumb { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border-strong); margin-left: auto; }
+#prompt-lab.is-file-over .lab-header-area { outline: 2px dashed var(--accent); outline-offset: 6px; border-radius: 8px; }
+
+/* L1~L3 진행 표시: 청록 배경 → 면 한 단계 */
+.layer.active { background: var(--raised) !important; }

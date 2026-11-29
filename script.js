@@ -326,13 +326,13 @@ function applyTheme(value) {
 
   if (value === "0") { // DARK
     root.classList.remove('light-mode');
-    if (label) label.innerText = "DARK";
+    if (label) label.innerText = "Dark";
   } else if (value === "2") { // LIGHT
     root.classList.add('light-mode');
-    if (label) label.innerText = "LIGHT";
+    if (label) label.innerText = "Light";
   } else { // AUTO (브라우저 테마 설정 실시간 감지)
     const prefersLight = window.matchMedia('(prefers-color-scheme: light)').matches;
-    if (label) label.innerText = `AUTO ${prefersLight ? 'LIGHT' : 'DARK'}`;
+    if (label) label.innerText = `Auto · ${prefersLight ? 'light' : 'dark'}`;
 
     if (prefersLight) root.classList.add('light-mode');
     else root.classList.remove('light-mode');
@@ -611,7 +611,7 @@ const MyPresets = {
 
     // 3. UI 정리
     document.querySelectorAll('.preset-chip').forEach(c => c.classList.remove('active'));
-    addLog('✓ 설정이 초기화되었습니다.', 'info');
+    addLog('설정이 초기화되었습니다.', 'info');
   },
 
   async save() {
@@ -684,7 +684,7 @@ const MyPresets = {
         body: JSON.stringify(config)
       });
       if (!response.ok) throw new Error('프리셋 저장 실패');
-      addLog(`✓ 프리셋 [${name}] 서버 저장 완료`, 'success');
+      addLog(`프리셋 [${name}] 서버 저장 완료`, 'success');
       this.fetchFromServer();
     } catch (err) {
       addLog('! 프리셋 저장 실패', 'error');
@@ -705,7 +705,7 @@ const MyPresets = {
       if (!response.ok) throw new Error('프리셋 삭제 실패');
       if (this.activeId === id) this.resetForm();
       this.fetchFromServer();
-      addLog('✓ 프리셋이 삭제되었습니다.', 'info');
+      addLog('프리셋이 삭제되었습니다.', 'info');
     } catch (err) {
       addLog('! 삭제 실패', 'error');
     }
@@ -751,7 +751,7 @@ const MyPresets = {
 
     document.querySelectorAll('.preset-chip').forEach(c => c.classList.remove('active'));
     document.querySelector(`[data-id="${id}"]`)?.classList.add('active');
-    addLog(`✓ [${p.name}] 설정 로드됨`, 'info');
+    addLog(`[${p.name}] 설정 로드됨`, 'info');
   },
 
   render() {
@@ -885,8 +885,9 @@ async function fetchServerStatus() {
 // 30초마다 실시간 시스템 상태 자동 갱신
 setInterval(fetchServerStatus, 30000);
 
+var serverActualStartTime; // 상태 API 응답 전에는 비어 있음
 function updateUptimeTimer() {
-  if (!UI.statUptime) return;
+  if (!UI.statUptime || !serverActualStartTime) return;
   const totalElapsed = Math.floor((Date.now() - serverActualStartTime) / 1000);
 
   const hrs = Math.floor(totalElapsed / 3600);
@@ -1129,7 +1130,7 @@ if (UI.paramAngle && UI.angleInput) {
         outputEl.innerText = formattedText;
         outputEl.dataset.rawResult = formattedText; // PDF 내보내기를 위한 원본 데이터 
         outputEl.style.color = 'var(--fg)';
-        addLog(`✓ ${tool.toUpperCase()} 생성 완료.`, 'success');
+        addLog(`${tool.toUpperCase()} 생성 완료.`, 'success');
         updateStatusUI('vps', 'idle', `${tool.toUpperCase()} 생성 완료`);
       } catch (err) {
         stopLoadingAnimation(outputEl);
@@ -1160,12 +1161,12 @@ if (UI.paramAngle && UI.angleInput) {
   // ===== 통합 기획서 내보내기 로직 =====
   function getMasterplanContent(format) {
     const sections = [
-      { id: 'vps-concept-output', title: '🎨 1. 컨셉 기획서 (Concept Brief)' },
-      { id: 'vps-storyboard-output', title: '📋 2. 스토리보드 (Storyboard)' },
-      { id: 'vps-shotlist-output', title: '🎥 3. 촬영 숏 리스트 (Shot List)' },
-      { id: 'vps-bgm-output', title: '🎵 4. BGM 추천 (Audio & SFX)' },
-      { id: 'subtitle-output', title: '🎬 5. AI 대본/자막 (Script/Timeline)' },
-      { id: 'vps-seo-output', title: '🏷️ 6. 제목 및 태그 (SEO & Release)' }
+      { id: 'vps-concept-output', title: '1. 컨셉 기획서 (Concept Brief)' },
+      { id: 'vps-storyboard-output', title: '2. 스토리보드 (Storyboard)' },
+      { id: 'vps-shotlist-output', title: '3. 촬영 숏 리스트 (Shot List)' },
+      { id: 'vps-bgm-output', title: '4. BGM 추천 (Audio & SFX)' },
+      { id: 'subtitle-output', title: '5. AI 대본/자막 (Script/Timeline)' },
+      { id: 'vps-seo-output', title: '6. 제목 및 태그 (SEO & Release)' }
     ];
 
     let txtContent = '====================================\n';
@@ -1926,7 +1927,7 @@ ${PromptContext.visual.camera.composition !== 'none' ? `- Composition: ${PromptC
       UI.optimizedOutput.innerText = data.result;
       UI.optimizedOutput.style.color = 'var(--fg)';
     }
-    addLog(`✓ 프롬프트 추론 성공. [유형: ${config.type.toUpperCase()}]`, true);
+    addLog(`프롬프트 추론 성공. [유형: ${config.type.toUpperCase()}]`, true);
     if (window.LightingLab) window.LightingLab.markGenerated();
     updateStatusUI('lab', 'idle', '아키텍처 설계 완료');
 
@@ -2032,7 +2033,7 @@ async function generateSubtitles() {
         UI.subtitleOutput.dataset.rawResult = whisperData.result;
         UI.subtitleOutput.style.color = 'var(--fg)';
       }
-      addLog('✓ 음성 분석 및 자막 추출 성공.', 'success');
+      addLog('음성 분석 및 자막 추출 성공.', 'success');
       return;
     }
 
@@ -2119,7 +2120,7 @@ ${formatInstruction}`;
       UI.subtitleOutput.dataset.rawResult = data.result;
       UI.subtitleOutput.style.color = 'var(--fg)';
     }
-    addLog('✓ 영상 자막 데이터 생성 완료.', 'success');
+    addLog('영상 자막 데이터 생성 완료.', 'success');
 
   } catch (err) {
     stopLoadingAnimation(UI.subtitleOutput);
@@ -2148,7 +2149,7 @@ if (UI.copyBtn) {
       const originalText = UI.copyBtn.innerText;
       UI.copyBtn.innerText = '완료!';
       setTimeout(() => UI.copyBtn.innerText = originalText, 2000);
-      addLog('✓ 최적화 프롬프트가 복사되었습니다.');
+      addLog('최적화 프롬프트가 복사되었습니다.');
     }
   });
 }
@@ -2236,7 +2237,7 @@ if (UI.jsonBtn) {
       const originalText = UI.jsonBtn.innerText;
       UI.jsonBtn.innerText = '완료!';
       setTimeout(() => UI.jsonBtn.innerText = originalText, 2000);
-      addLog('✓ 프롬프트 세부 내용 파싱 후 JSON 형식으로 복사되었습니다.', 'success');
+      addLog('프롬프트 세부 내용 파싱 후 JSON 형식으로 복사되었습니다.', 'success');
     }
   });
 }
@@ -2253,7 +2254,7 @@ if (UI.copySubBtn) {
       const originalText = UI.copySubBtn.innerText;
       UI.copySubBtn.innerText = '완료!';
       setTimeout(() => UI.copySubBtn.innerText = originalText, 2000);
-      addLog('✓ 자막 데이터가 복사되었습니다.');
+      addLog('자막 데이터가 복사되었습니다.');
     }
   });
 }
@@ -2293,7 +2294,7 @@ if (UI.downloadSrtBtn) {
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
 
-      addLog(`✓ 자막 파일 다운로드 시작: ${fileName}`, 'success');
+      addLog(`자막 파일 다운로드 시작: ${fileName}`, 'success');
 
       const originalText = UI.downloadSrtBtn.innerText;
       UI.downloadSrtBtn.innerText = '저장 완료!';
@@ -2361,7 +2362,7 @@ if (UI.btnSourceText && UI.btnSourceAudio) {
 
       // 오디오 모드는 로그인이 필요함
       UI.subGenBtn.disabled = !USER_LOGGED_IN;
-      UI.subGenBtn.innerText = !USER_LOGGED_IN ? '🔒 로그인 필요' : 'STT 자막 추출 시작';
+      UI.subGenBtn.innerText = !USER_LOGGED_IN ? '로그인 필요' : 'STT 자막 추출 시작';
 
       const alertVideo = document.getElementById('auth-alert-video');
       if (alertVideo) alertVideo.style.display = USER_LOGGED_IN ? 'none' : 'flex';
@@ -2421,7 +2422,7 @@ function handleAudioFile(file) {
     UI.fileNameDisplay.innerText = file.name;
     UI.fileNameDisplay.parentElement.style.display = 'block';
   }
-  addLog(`✓ 오디오 로드 완료: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)}MB)`, 'success');
+  addLog(`오디오 로드 완료: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)}MB)`, 'success');
 }
 
 // --- [AUTHENTICATION UI SYNC] ---
@@ -2433,21 +2434,21 @@ async function checkAuthStatus() {
   const updateAuthUIInputs = (isLoggedIn) => {
     if (UI.intentInput) {
       UI.intentInput.disabled = !isLoggedIn;
-      UI.intentInput.placeholder = isLoggedIn ? "아이디어를 입력하세요... (e.g. : 한국인 여자, 고양이, 향수, ... )" : "🔒 기능을 사용하려면 먼저 로그인이 필요합니다.";
+      UI.intentInput.placeholder = isLoggedIn ? "아이디어를 입력하세요... (e.g. : 한국인 여자, 고양이, 향수, ... )" : "기능을 사용하려면 먼저 로그인이 필요합니다.";
     }
     if (UI.paramSubIntent) {
       const isAudioMode = UI.btnSourceAudio && UI.btnSourceAudio.classList.contains('active');
       UI.paramSubIntent.disabled = isAudioMode && !isLoggedIn;
-      UI.paramSubIntent.placeholder = (isAudioMode && !isLoggedIn) ? "🔒 로그인이 필요합니다." : "예) 야구 결승전 역전 홈런 상황, 강아지 브이로그";
+      UI.paramSubIntent.placeholder = (isAudioMode && !isLoggedIn) ? "로그인이 필요합니다." : "예) 야구 결승전 역전 홈런 상황, 강아지 브이로그";
     }
     if (UI.engineerBtn) {
       UI.engineerBtn.disabled = !isLoggedIn;
-      UI.engineerBtn.innerText = isLoggedIn ? "적용 후 프롬프트 생성" : "🔒 로그인 필요";
+      UI.engineerBtn.innerText = isLoggedIn ? "적용 후 프롬프트 생성" : "로그인 필요";
     }
     if (UI.subGenBtn) {
       const isAudioMode = UI.btnSourceAudio && UI.btnSourceAudio.classList.contains('active');
       UI.subGenBtn.disabled = isAudioMode && !isLoggedIn;
-      UI.subGenBtn.innerText = (isAudioMode && !isLoggedIn) ? '🔒 로그인 필요' : (isAudioMode ? 'STT 자막 추출 시작' : 'AI 영상 자막 생성 (Timeline)');
+      UI.subGenBtn.innerText = (isAudioMode && !isLoggedIn) ? '로그인 필요' : (isAudioMode ? 'STT 자막 추출 시작' : 'AI 영상 자막 생성 (Timeline)');
     }
 
     // 🎨 AI Image Studio (Kie z-image) - 로그인 상태 연동
@@ -2458,7 +2459,7 @@ async function checkAuthStatus() {
     if (imageInput) {
       imageInput.disabled = !isLoggedIn;
       seedreamEditor.element.contentEditable = String(isLoggedIn && !seedreamEditor.element.hidden);
-      imageInput.placeholder = isLoggedIn ? "그릴 내용을 상세하게 묘사해주세요 (예: 네온 사인이 빛나는 사이버펑크 도시...)" : "🔒 이미지 생성 기능을 사용하려면 로그인이 필요합니다.";
+      imageInput.placeholder = isLoggedIn ? "그릴 내용을 상세하게 묘사해주세요 (예: 네온 사인이 빛나는 사이버펑크 도시...)" : "이미지 생성 기능을 사용하려면 로그인이 필요합니다.";
     }
     if (imageBtn) {
       imageBtn.disabled = !isLoggedIn;
@@ -2471,7 +2472,7 @@ async function checkAuthStatus() {
     const videoBtn = document.getElementById('generate-video-btn');
     if (videoBtn) {
       videoBtn.disabled = !paidOk;
-      videoBtn.innerText = !isLoggedIn ? '🔒 로그인 필요' : (paidOk ? '🎬 AI 비디오 생성하기' : '🔒 영상 권한 필요');
+      videoBtn.innerText = !isLoggedIn ? '로그인 필요' : (paidOk ? 'AI 비디오 생성하기' : '영상 권한 필요');
     }
     document.getElementById('video-permission-hint').hidden = !isLoggedIn || paidOk;
     const videoPrompt = document.getElementById('videoPromptInput');
@@ -2480,7 +2481,7 @@ async function checkAuthStatus() {
     const apBtn = document.getElementById('ap-run-btn');
     if (apBtn) {
       apBtn.disabled = !isLoggedIn;
-      apBtn.innerText = isLoggedIn ? '▶ 전체 자동 제작' : '🔒 로그인 필요';
+      apBtn.innerText = isLoggedIn ? '전체 자동 제작' : '로그인 필요';
     }
     const apVideo = document.getElementById('ap-make-video');
     if (apVideo) {
@@ -2532,7 +2533,7 @@ async function checkAuthStatus() {
         const nameDisplay = document.getElementById('user-name-display');
         if (nameDisplay) nameDisplay.innerText = data.user.displayName || 'USER';
       }
-      addLog(`✓ 로그인 확인: ${data.user.displayName}`, 'success');
+      addLog(`로그인 확인: ${data.user.displayName}`, 'success');
       // 로그인 성공 시 프리셋 새로고침
       MyPresets.fetchFromServer();
       updateAuthUIInputs(true);
@@ -3499,7 +3500,7 @@ async function requestStudioImage(body, onStatus, signal) {
 
 async function generateImage(recoveryTaskId) {
   if (!USER_LOGGED_IN) {
-    const confirmLogin = await showSystemConfirm('🔒 권한 확인', '이미지 생성 서비스는 로그인이 필요합니다. 로그인 페이지로 이동할까요?', 'info');
+    const confirmLogin = await showSystemConfirm('권한 확인', '이미지 생성 서비스는 로그인이 필요합니다. 로그인 페이지로 이동할까요?', 'info');
     if (confirmLogin) window.location.href = googleSignInUrl;
     return;
   }
@@ -3742,7 +3743,7 @@ async function generateImage(recoveryTaskId) {
     message.textContent = manuallyStopped
       ? (submitted ? '결과 조회를 중단했습니다. 공급자 작업과 과금은 진행될 수 있습니다. 버튼을 다시 누르면 기존 작업을 조회합니다.'
         : '비용 확인을 중단했습니다. 유료 편집은 제출되지 않았습니다.')
-      : `❌ 생성 중 오류가 발생했습니다. ${error.message}`;
+      : `생성 중 오류가 발생했습니다. ${error.message}`;
     placeholder.replaceChildren(message);
   } finally {
     clearTimeout(timeoutId);
@@ -3904,7 +3905,7 @@ async function generateVideo() {
   } catch (error) {
     console.error("Video Gen Error:", error);
     if (error.terminal) localStorage.removeItem(pendingKey);
-    placeholder.textContent = `❌ ${error.message}${taskId && !error.terminal ? ' 생성 버튼을 다시 누르면 기존 작업을 조회합니다.' : ''}`;
+    placeholder.textContent = `${error.message}${taskId && !error.terminal ? ' 생성 버튼을 다시 누르면 기존 작업을 조회합니다.' : ''}`;
   } finally {
     btn.innerHTML = orgBtnText;
     btn.disabled = false;
@@ -4098,7 +4099,7 @@ RULES:
       image_prompt: lock(lock(sc.image_prompt, parsed.product), parsed.character),
       motion_prompt: lock(sc.motion_prompt, parsed.product)
     }));
-    if (parsed.product) addLog(`🔒 제품 고정: ${parsed.product}`, 'secondary');
+    if (parsed.product) addLog(`제품 고정: ${parsed.product}`, 'secondary');
     return scenes;
   },
 
@@ -4110,8 +4111,8 @@ RULES:
       card.className = 'ap-scene';
       card.innerHTML = `<div class="ap-media" id="ap-media-${i}">대기 중</div>
         <div style="font-weight:600; color: var(--fg);">#${i + 1} ${sc.title || ''}</div>
-        ${sc.caption ? `<div style="margin-top:4px; color: var(--skills-cyan); font-weight:700;">✍️ ${sc.caption}</div>` : ''}
-        ${sc.narration ? `<div style="margin-top:4px; color: var(--fg);">🎙 ${sc.narration}</div>` : ''}
+        ${sc.caption ? `<div style="margin-top:4px; color: var(--skills-cyan); font-weight:600;"><span style="color: var(--fg-muted); font-weight:400;">자막 · </span>${sc.caption}</div>` : ''}
+        ${sc.narration ? `<div style="margin-top:4px; color: var(--fg);"><span style="color: var(--fg-muted);">내레이션 · </span>${sc.narration}</div>` : ''}
         <div id="ap-voice-${i}" style="margin-top:4px;"></div>
         <div id="ap-state-${i}" style="margin-top:4px;">준비</div>`;
       grid.appendChild(card);
@@ -4466,7 +4467,7 @@ RULES:
 
     btn.disabled = true;
     const orgText = btn.innerText;
-    btn.innerText = '⏳ 자동 제작 중...';
+    btn.innerText = '자동 제작 중...';
     const steps = document.getElementById('ap-steps');
     steps.style.display = 'grid';
     AP.startedAt = Date.now();
@@ -4482,7 +4483,7 @@ RULES:
     document.getElementById('ap-final').style.display = 'none';
     document.getElementById('ap-scene-grid').innerHTML = '';
     updateStatusUI('vps', 'processing', '원클릭 파이프라인 실행 중...');
-    addLog(`▶ 원클릭 파이프라인 시작 (${platform}, ${count}장면)`, 'success');
+    addLog(`원클릭 파이프라인 시작 (${platform}, ${count}장면)`, 'success');
     const goalWithPlatform = `${goal}\n(플랫폼: ${platform}, 세로 9:16, 장면 ${count}개 · 장면당 6초)`;
     // 기존 탭의 플랫폼/스타일 설정을 파이프라인 목표에 맞춰 자동 정렬
     const pv = platformSel.value;
@@ -4520,8 +4521,8 @@ RULES:
         let unsub = null;
         if (vStatus) {
           vStatus.style.display = 'block';
-          vStatus.innerText = '🎙 음성 엔진 준비 중... (처음 한 번은 모델을 받느라 1~2분 걸릴 수 있어요)';
-          if (globalThis.SupertonicTTS) unsub = globalThis.SupertonicTTS.onProgress((m) => { vStatus.innerText = `🎙 ${m}`; });
+          vStatus.innerText = '음성 엔진 준비 중... (처음 한 번은 모델을 받느라 1~2분 걸릴 수 있어요)';
+          if (globalThis.SupertonicTTS) unsub = globalThis.SupertonicTTS.onProgress((m) => { vStatus.innerText = `${m}`; });
         }
         voicePromise = (async () => {
           const rs = [];
@@ -4530,10 +4531,10 @@ RULES:
             try {
               if (!sc.narration) { rs.push({ status: 'fulfilled', value: null }); continue; }
               const slot = document.getElementById(`ap-voice-${i}`);
-              if (slot) slot.innerText = '🎙 음성 합성 대기 중…';
+              if (slot) slot.innerText = '음성 합성 대기 중…';
               const url = await AP.makeVoice(sc.narration, voiceOpt, () => {
-                if (slot) slot.innerText = '🎙 음성 합성 중…';
-                if (vStatus) vStatus.innerText = '🎙 내레이션 합성 중…';
+                if (slot) slot.innerText = '음성 합성 중…';
+                if (vStatus) vStatus.innerText = '내레이션 합성 중…';
               });
               if (slot) {
                 const audio = new Audio(url);
@@ -4545,7 +4546,7 @@ RULES:
             } catch (e) {
               rs.push({ status: 'rejected', reason: e });
               const slot = document.getElementById(`ap-voice-${i}`);
-              if (slot) slot.innerText = `🎙 음성 실패: ${e.message}`;
+              if (slot) slot.innerText = `음성 실패: ${e.message}`;
             }
           }
           if (unsub) unsub();
@@ -4555,8 +4556,8 @@ RULES:
           const failed = rs.filter(r => r.status === 'rejected').length;
           rs.forEach((r, i) => { if (r.status === 'rejected') addLog(`!! 내레이션 ${i + 1} 실패: ${r.reason.message}`, 'error'); });
           AP.setStep('voice', urls.some(Boolean) ? (failed ? 'partial' : 'done') : (failed ? 'failed' : 'skipped'));
-          if (vStatus) vStatus.innerText = failed ? `🎙 내레이션 ${failed}개 실패` :
-            (urls.some(Boolean) ? '🎙 내레이션 완료 · AI 음성' : '🎙 내레이션 없음');
+          if (vStatus) vStatus.innerText = failed ? `내레이션 ${failed}개 실패` :
+            (urls.some(Boolean) ? '내레이션 완료 · AI 음성' : '내레이션 없음');
           return urls;
         });
       }
@@ -4649,7 +4650,7 @@ RULES:
           AP.setStep('merge', 'running');
           const note = document.getElementById('ap-final-note');
           document.getElementById('ap-final').style.display = 'block';
-          if (note) note.innerText = '🎬 완성본 만드는 중... 영상 길이만큼 걸려요. 이 탭을 띄워 둔 채로 기다려 주세요.';
+          if (note) note.innerText = '완성본 만드는 중... 영상 길이만큼 걸려요. 이 탭을 띄워 둔 채로 기다려 주세요.';
           try {
             const typoOn = document.getElementById('ap-typo')?.checked !== false;
             const overlays = typoOn ? okIdx.map(i => ({
@@ -4717,8 +4718,8 @@ function renderLabParamSummary() {
   // 03 조명 · 04 광학: 실제 프롬프트에 반영되는 핵심 항목만
   if (window.LightingLab) {
     const ls = window.LightingLab.getState();
-    if (window.LightingLab.applied().lighting && ls.lighting.preset !== 'auto') chips.push(`💡 ${ls.lighting.preset === 'custom' ? 'Custom' : window.LightingLab.PRESETS[ls.lighting.preset].label} ${ls.lighting.azimuth}°`);
-    window.LightingLab.serialize().keys.filter(k => /mm$|^f\//.test(k)).forEach(k => chips.push(`📷 ${k}`));
+    if (window.LightingLab.applied().lighting && ls.lighting.preset !== 'auto') chips.push(`조명 ${ls.lighting.preset === 'custom' ? 'Custom' : window.LightingLab.PRESETS[ls.lighting.preset].label} ${ls.lighting.azimuth}°`);
+    window.LightingLab.serialize().keys.filter(k => /mm$|^f\//.test(k)).forEach(k => chips.push(`렌즈 ${k}`));
   }
   box.innerHTML = chips.map(c => `<span class="lab-chip">${c}</span>`).join('');
   box.style.display = chips.length ? 'flex' : 'none';
@@ -4775,7 +4776,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     try {
       await ready();
       unsub = globalThis.SupertonicTTS.onProgress((m, pct) => {
-        setStatus(`🎙 ${m}`);
+        setStatus(`${m}`);
         if (typeof pct === 'number') {
           prog.style.display = 'block';
           bar.style.width = `${Math.max(0, Math.min(100, pct * 100))}%`;
@@ -4795,7 +4796,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
       dl.href = url; dl.download = `ai-voice-${$('vps-tts-voice').value}-${Date.now()}.wav`; dl.style.display = 'inline-flex';
       const backend = globalThis.SupertonicTTS.backend && globalThis.SupertonicTTS.backend();
       meta.textContent = `길이 ${duration.toFixed(1)}초 · 생성 ${((performance.now() - t0) / 1000).toFixed(1)}초 · 실행 ${backend === 'webgpu' ? 'WebGPU' : 'WebAssembly(CPU)'} · 모델 ${(globalThis.SupertonicTTS.source && globalThis.SupertonicTTS.source()) || '브라우저 캐시'}`;
-      setStatus('✓ 완료 — 재생하거나 WAV로 내려받으세요.', '#10b981');
+      setStatus('완료 — 재생하거나 WAV로 내려받으세요.', '#10b981');
       audio.play().catch(() => { });
     } catch (err) {
       console.error('[TTS tab]', err);
@@ -4807,4 +4808,138 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
       bar.style.width = '0%';
     }
   });
+})();
+
+// ===== 폴더에서 이미지 끌어다 놓기: 스튜디오 카드 어디에 놓아도 받기 =====
+// 지금까지는 프롬프트 입력칸(이미지)·참고 이미지 칸(영상)에 정확히 놓아야만 됐고,
+// 그 밖에 놓으면 브라우저가 사진 파일을 열어 버려 페이지를 벗어났다.
+(() => {
+  const hasFiles = (e) => Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes('Files');
+  const zoneOf = (target) => target && target.closest && target.closest('#image-studio, #video-studio, #prompt-lab');
+  let lit = null;
+  const light = (zone) => {
+    if (lit === zone) return;
+    if (lit) lit.classList.remove('is-file-over');
+    lit = zone; if (lit) lit.classList.add('is-file-over');
+  };
+  document.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();                     // 브라우저가 파일을 열지 않게
+    const zone = zoneOf(e.target);
+    e.dataTransfer.dropEffect = zone ? 'copy' : 'none';
+    light(zone);
+  });
+  document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) light(null); });
+  document.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    const zone = zoneOf(e.target);
+    light(null);
+    if (e.defaultPrevented) return;          // 칸 자체 처리(입력칸·참고 이미지 칸)가 이미 받음
+    e.preventDefault();
+    if (!zone) return;
+    const files = Array.from(e.dataTransfer.files || []).filter(f => /^image\//.test(f.type));
+    if (!files.length) { alert('이미지 파일(JPG·PNG·WEBP)만 넣을 수 있습니다.'); return; }
+    if (zone.id === 'video-studio') { readVideoRefFiles(files); return; }
+    if (zone.id === 'prompt-lab') { if (window.Img2Prompt) window.Img2Prompt.run(files[0]); return; }
+    const input = document.getElementById('image-file-input');
+    if (!input) return;
+    const dt = new DataTransfer();
+    files.forEach(f => dt.items.add(f));
+    input.files = dt.files;                  // '이미지 추가' 버튼으로 고른 것과 똑같이 처리
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+})();
+
+
+// ===== 🖼 이미지 → 프롬프트: 사진을 읽어 06 프롬프트 + 02 파라미터 + 03 조명·04 렌즈 채우기 =====
+(() => {
+  const btn = document.getElementById('img2prompt-btn');
+  const input = document.getElementById('img2prompt-file');
+  const thumb = document.getElementById('img2prompt-thumb');
+  if (!btn || !input) return;
+  let busy = false;
+
+  // 02 파라미터 후보 목록 (지금 화면의 드롭다운 값 그대로)
+  const collectSchema = () => {
+    const schema = {};
+    document.querySelectorAll('.lab-params-area select[id^="param-"]').forEach(sel => {
+      schema[sel.id] = Array.from(sel.options).map(o => o.value).filter(v => v && v !== 'none' && v !== 'auto');
+    });
+    return schema;
+  };
+  const setSelect = (id, value) => {
+    const sel = document.getElementById(id);
+    if (!sel || !Array.from(sel.options).some(o => o.value === value)) return false;
+    sel.value = value;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  };
+
+  async function run(file) {
+    if (busy || !file) return;
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { alert('JPG·PNG·WEBP 사진만 분석할 수 있습니다.'); return; }
+    const image = await shrinkImageFile(file, 1024);
+    if (!image) { alert('사진을 열 수 없습니다.'); return; }
+    busy = true;
+    const label = btn.innerHTML;
+    btn.disabled = true; btn.lastChild.textContent = ' 분석 중…';
+    if (thumb) { thumb.src = image; thumb.hidden = false; }
+    const modeSel = document.getElementById('param-output-mode');
+    const mode = modeSel ? modeSel.value : 'zimage';
+    setLabLayer(0, 'run', '사진 분석 준비…');
+    if (UI.optimizedOutput) startLoadingAnimation(UI.optimizedOutput, '사진 분석 중');
+    try {
+      setLabLayer(0, 'done', '완료');
+      setLabLayer(1, 'run', '비전 모델 요청 중…');
+      const res = await apiFetch('/api/image-to-prompt', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image, mode, schema: collectSchema() })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '이미지 분석에 실패했습니다.');
+      setLabLayer(1, 'done', '응답 수신');
+      setLabLayer(2, 'run', '설정 적용 중…');
+
+      // 02: 피사체 유형 먼저 (유형별 칸이 바뀌므로), 그다음 나머지
+      const params = data.params || {};
+      if (params['param-type']) setSelect('param-type', params['param-type']);
+      let applied = 0;
+      Object.entries(params).forEach(([id, v]) => { if (id !== 'param-type' && setSelect(id, v)) applied++; });
+
+      // 03·04: 값이 있으면 패널을 펼쳐 반영 (펼침 = 프롬프트에 반영)
+      if (window.LightingLab) {
+        const L = data.lighting || {}, O = data.optics || {};
+        if (L.preset || Number.isFinite(L.azimuth)) {
+          window.LightingLab.setPanel('lighting', true);
+          if (L.preset) window.LightingLab.applyLightPreset(L.preset);
+          const patch = {};
+          ['azimuth', 'elevation', 'intensity', 'colorTemperatureK'].forEach(k => { if (L[k] !== undefined && L[k] !== null) patch[k] = L[k]; });
+          if (Object.keys(patch).length) window.LightingLab.setLighting(patch);
+        }
+        if (O.cameraType || O.focal || O.aperture) {
+          window.LightingLab.setPanel('optics', true);
+          const op = {}; ['cameraType', 'focal', 'aperture'].forEach(k => { if (O[k]) op[k] = O[k]; });
+          window.LightingLab.setOptics(op);
+        }
+      }
+
+      // 01 한 줄 요약, 06 프롬프트
+      if (data.intent && UI.intentInput) UI.intentInput.value = data.intent;
+      if (UI.optimizedOutput) { stopLoadingAnimation(UI.optimizedOutput); UI.optimizedOutput.innerText = data.prompt; }
+      if (typeof renderLabParamSummary === 'function') renderLabParamSummary();
+      if (window.LightingLab) window.LightingLab.markGenerated();
+      setLabLayer(2, 'done', `설정 ${applied}개 적용`);
+      addLog(`이미지 분석 완료 · 파라미터 ${applied}개 적용`, 'success');
+    } catch (err) {
+      if (UI.optimizedOutput) { stopLoadingAnimation(UI.optimizedOutput); UI.optimizedOutput.innerText = err.message; }
+      [0, 1, 2].forEach(i => { const l = UI.layers && UI.layers[i]; if (l && l.dataset.st !== 'done') setLabLayer(i, 'fail', '실패'); });
+      addLog(`이미지 분석 실패: ${err.message}`, 'error');
+    } finally {
+      busy = false; btn.disabled = false; btn.innerHTML = label;
+    }
+  }
+
+  btn.addEventListener('click', () => input.click());
+  input.addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; run(f); });
+  window.Img2Prompt = { run };
 })();

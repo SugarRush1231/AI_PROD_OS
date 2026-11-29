@@ -3449,6 +3449,7 @@ function canRetryTaskLookup(error) {
 function showGenerationStatus(placeholder, text) {
   const status = document.createElement('div');
   status.setAttribute('role', 'status');
+  status.className = 'gen-status';   // 앞에 돌아가는 표시 (unslop.css)
   status.style.cssText = 'padding: 12px; font-size: .85rem; color: var(--fg-muted);';
   status.textContent = text;
   placeholder.replaceChildren(status);

@@ -542,10 +542,12 @@ function lipCue(m, state) {
     const lips = m && typeof m === 'object' ? m.lipstick : null;
     const txt = typeof lips === 'string' ? lips : lips && typeof lips === 'object' ? Object.values(lips).join(' ') : '';
     if (!txt) return [];
-    const finish = /gloss|glassy|wet|shiny|shine/i.test(txt) ? 'clearly glossy and wet-looking: bright specular highlights on the center of the lower lip and a small reflection on the upper lip, never matte'
-        : /velvet|blur/i.test(txt) ? 'soft velvet blur: no shine, softly diffused edges'
-        : /matte/i.test(txt) ? 'flat matte: no shine or reflections'
-        : /satin/i.test(txt) ? 'satin: a soft sheen with gentle highlights, neither flat matte nor wet gloss' : '';
+    // 질감은 finish 칸을 먼저 본다 (opacity의 'semi-matte' 같은 말에 끌려가지 않게)
+    const fin = lips && typeof lips === 'object' && typeof lips.finish === 'string' && lips.finish.trim() ? lips.finish : txt;
+    const finish = /gloss|glassy|wet|shiny|shine/i.test(fin) ? 'clearly glossy and wet-looking: bright specular highlights on the center of the lower lip and a small reflection on the upper lip, never matte'
+        : /velvet|blur/i.test(fin) ? 'soft velvet blur: no shine, softly diffused edges'
+        : /matte/i.test(fin) ? 'flat matte: no shine or reflections'
+        : /satin/i.test(fin) ? 'satin: a soft sheen with gentle highlights, neither flat matte nor wet gloss' : '';
     const grad = /gradient\s*(yes|:?\s*(deeper|darker|inner|center))|ombre|gradation|deeper in the center/i.test(txt) ? 'deepest color on the inner lip, fading outward toward the edges' : '';
     const out = [finish && `Lip finish must read as ${finish}.`, grad && `Lip color placement: ${grad}.`,
         (state === 'light' || state === 'full') ? 'Fully replace the source lipstick color and finish with this one; no trace of the original lip color.' : ''].filter(Boolean);

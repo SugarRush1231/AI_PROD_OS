@@ -537,6 +537,20 @@ function partLines(m, PARTS) {
     return out;
 }
 const makeupLines = (m) => partLines(m, MAKEUP_PARTS);
+// 이미지 AI는 '광택/매트' 같은 단어를 자주 무시한다. 립 질감을 눈에 보이는 모습으로 풀어서 한 줄 더 적어 줌
+function lipCue(m, state) {
+    const lips = m && typeof m === 'object' ? m.lipstick : null;
+    const txt = typeof lips === 'string' ? lips : lips && typeof lips === 'object' ? Object.values(lips).join(' ') : '';
+    if (!txt) return [];
+    const finish = /gloss|glassy|wet|shiny|shine/i.test(txt) ? 'clearly glossy and wet-looking: bright specular highlights on the center of the lower lip and a small reflection on the upper lip, never matte'
+        : /velvet|blur/i.test(txt) ? 'soft velvet blur: no shine, softly diffused edges'
+        : /matte/i.test(txt) ? 'flat matte: no shine or reflections'
+        : /satin/i.test(txt) ? 'satin: a soft sheen with gentle highlights, neither flat matte nor wet gloss' : '';
+    const grad = /gradient\s*(yes|:?\s*(deeper|darker|inner|center))|ombre|gradation|deeper in the center/i.test(txt) ? 'deepest color on the inner lip, fading outward toward the edges' : '';
+    const out = [finish && `Lip finish must read as ${finish}.`, grad && `Lip color placement: ${grad}.`,
+        (state === 'light' || state === 'full') ? 'Fully replace the source lipstick color and finish with this one; no trace of the original lip color.' : ''].filter(Boolean);
+    return out;
+}
 
 app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, generationQuota, async (req, res) => {
     try {
@@ -733,6 +747,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 : makeupState === 'unknown' ? 'Apply the makeup below as a clearly visible cosmetic layer, replacing any existing makeup.'
                 : 'The source face already wears makeup. Remove it and replace it with the makeup below.',
                 ...recipes.makeup,
+                ...lipCue(refJ.makeup, makeupState),
                 'Reproduce colors, coverage, pigment opacity, placement, blending and finish. Allow realistic changes achievable with real makeup (even complexion, covered blemishes and redness) while keeping skin texture, pores and moles visible. Do not confuse anatomical preservation with keeping the bare-faced look.',
                 'Place eyeshadow, eyeliner and lipstick on the source\'s own eyelids, eye shape and lip outline: no new creases, no eye enlargement, no overlining.');
         }

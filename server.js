@@ -712,7 +712,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             'Adapt all styling to the subject\'s existing anatomy rather than modifying the anatomy to fit the styling.',
             'Do not transfer facial features, body proportions, perceived attractiveness or anatomical characteristics from any style reference' + (featuresSwap ? ' beyond the listed features' : '') + (bodyText ? ' beyond the listed body silhouette' : '') + '.',
             'Do not reconstruct, idealize, beautify, feminize or masculinize the underlying facial anatomy.',
-            'Preserve all unrequested image regions and the original photographic character.'
+            (framing === 'reference' ? 'Preserve the original photographic character; the re-framing below is requested.' : 'Preserve all unrequested image regions and the original photographic character.')
         ] : [({ animal: 'Edit the provided photo of this animal. This is the ONLY image to use. Keep the same animal, same markings, same pose.',
                 object: 'Edit the provided photo of this object. This is the ONLY image to use. Keep the same object, same shape and details, same position.',
                 scene: 'Edit the provided photo. This is the ONLY image to use. Keep the same scene layout and perspective.' })[subject]];
@@ -745,6 +745,8 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 ? [`Use the reference photo's camera framing${multiPanel ? ' (one panel of it; ignore its multi-photo layout)' : ''}:`, ...(framingText ? framingText.split('\n') : []),
                     ...(outAspect ? [poseRequest ? `Output aspect ratio ${outAspect}, or a taller portrait ratio if needed to fit the requested pose without cropping it awkwardly.` : `Output aspect ratio ${outAspect}.`] : []),
                     ...(poseRequest ? ['Adjust this framing so the requested pose fits naturally inside the frame; the pose wins over the reference framing.'] : []),
+                    'This is a requested re-framing, not a light touch-up: do NOT keep the source crop. If the source shows less of the body than the coverage above (for example only the upper chest when the frame must reach below the bust), zoom out and extend the image downward and sideways until the bottom edge and body coverage match exactly, and scale the head down to the head size above. If the source shows more, crop in.',
+                    'Draw the newly revealed body as a natural continuation of the source person\'s own build, skin tone and the requested outfit.',
                     'Keep the subject\'s own face and head proportions.']
                 : poseRequest
                 ? ['Keep the source camera angle, height, perspective and lighting. Widen or shift the crop only as much as needed to show the requested pose naturally.']

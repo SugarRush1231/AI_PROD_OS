@@ -487,6 +487,23 @@ const OUTFIT_PARTS = [
     ['earrings', 'Earrings', 'type, material, size, or "none" if not visible'],
     ['other_accessories', 'Other accessories', 'bracelet, rings, bag, glasses, hair clips, or "none"']
 ];
+// 구도는 '촬영 방식'만 가져온다. 참고 사진이 분할·콜라주여도 레이아웃은 가져오지 않음
+const FRAMING_PARTS = [
+    ['layout', 'Layout', '"single photo" or "multiple photos" (split screen, collage, grid, several frames or panels in one image)'],
+    ['chosen_panel', 'Chosen panel', 'if multiple photos: which ONE panel you used and why; else "n/a"'],
+    ['shot_size', 'Shot size', 'extreme close-up / close-up / head-and-shoulders / chest-up / waist-up / knee-up / full body'],
+    ['camera_height', 'Camera height', 'low / chest level / eye level / high / overhead'],
+    ['camera_angle', 'Camera angle', 'frontal / three-quarter / profile / from behind, and any tilt'],
+    ['distance_perspective', 'Distance and perspective', 'close wide-angle (selfie distortion) / normal / far telephoto (compressed)'],
+    ['subject_position', 'Subject position', 'where the subject sits in the frame (centered, left third, head near the top...)'],
+    ['body_coverage', 'Body coverage', 'which body parts are inside the frame and where the frame cuts the body'],
+    ['panel_aspect', 'Panel aspect', 'if multiple photos: aspect ratio of the chosen panel, one of 1:1, 4:5, 3:4, 2:3, 9:16, 5:4, 4:3, 3:2, 16:9; else "n/a"']
+];
+const FRAMING_SHOW = ['shot_size', 'camera_height', 'camera_angle', 'distance_perspective', 'subject_position', 'body_coverage'];
+// 기타 칸에 적은 게 '포즈'면 물건 추가가 아니라 포즈 변경으로 처리
+const POSE_RX = /(포즈|자세|서\s*있|서서|일어|앉|누워|눕|걷|걸어|뛰|달리|점프|기대|팔짱|손을|손으로|팔을|다리를|무릎|뒤돌|돌아|옆모습|전신|\bpose\b|\bstanding\b|\bsitting\b|\blying\b|\bwalking\b|\brunning\b|\bjumping\b|\bleaning\b|full[- ]body)/i;
+const COLLAGE_RX = /(분할|콜라주|네컷|4컷|여러\s*장|그리드|collage|grid|split[- ]?screen|panels?)/i;
+const POSE_KEEP_RX = /\b(pose|posture|tilt(ed)?|seated|sitting|standing|leaning|crossed|arms?|hands?|turned|facing)\b/i;
 const BODY_RX = /\b(body|build|shoulders?|chest|waist|torso|slim|broad|physique|neck)\b/i;
 const FRAME_RX = /\b(framing|framed|crop(ped)?|close-?up|camera|angle|centered|composition|head-and-shoulders|selfie)\b/i;
 const cleanVal = (v) => String(v).replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
@@ -520,6 +537,10 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         const framing = req.body.framing === 'reference' ? 'reference' : 'source';
         const body = req.body.body === 'reference' ? 'reference' : 'source';
         const refAspect = typeof req.body.refAspect === 'string' && /^\d{1,2}:\d{1,2}$/.test(req.body.refAspect) ? req.body.refAspect : '';
+        const poseRequest = picked.includes('custom') && POSE_RX.test(custom) ? custom : '';      // 우선순위 1: 사용자가 직접 적은 포즈
+        const collageRequest = picked.includes('custom') && COLLAGE_RX.test(custom);              // 분할 사진은 명시적으로 요청했을 때만
+        // '4분할로' 같은 레이아웃 요청은 추가할 물건이 아님 → 기타 추출에서 뺌
+        if (collageRequest && !poseRequest) { picked.splice(picked.indexOf('custom'), 1); if (!picked.length) return res.status(400).json({ error: '레이아웃 말고 가져올 요소를 하나 이상 골라 주세요.' }); }
 
         // ① 참고 사진: 고른 요소의 레시피만 (얼굴 생김새는 절대 쓰지 않음)
         // 한 번에 너무 많이 물으면 모델이 일부만 답함(메이크업만 오고 헤어·의상 누락) → 메이크업 따로, 나머지 따로, 빠진 건 한 번 더
@@ -530,7 +551,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 : 'no face shape, eye shape, eyelids, nose, lips anatomy, skin features, age or ethnicity. Only what can be applied to someone else.',
             'Separate makeup effects from natural features, and garment shape from the wearer body.',
             'Return ONLY JSON with ALL of these keys (never skip one): ' + [...keys.map(e => ['hair', 'outfit'].includes(e) ? `"${e}": object (below)` : `"${e}": string`), ...(sel.includes('makeup') ? ['"makeup": object (below)'] : []),
-                ...(wantFraming ? ['"framing": string'] : []), ...(wantBody ? ['"body": string'] : [])].join(', '),
+                ...(wantFraming ? ['"framing": object (below)'] : []), ...(wantBody ? ['"body": string'] : [])].join(', '),
             ...(() => {
                 const other = { background: 'the background or setting (its color, darkness or objects)', hair: 'the hairstyle', outfit: 'the clothing', makeup: 'the makeup', lighting: 'the light direction', color: 'the overall color grading' };
                 const off = Object.keys(other).filter(k => !picked.includes(k)).map(k => other[k]);
@@ -545,9 +566,16 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 '- makeup: an object with these keys, each an object of short string fields (use "none" when absent): ' +
                 MAKEUP_PARTS.map(([k, , f]) => `"${k}" {${f}}`).join('; ') + '. Describe products, colors and placement only, never eye shape, eyelid type or lip anatomy.'
             ] : []),
-            ...(wantFraming ? ['- framing: shot type (close-up / head-and-shoulders / chest-up / waist-up), where the head sits in the frame, how much of the body is visible, camera height and angle, head tilt. 1-3 sentences.'] : []),
+            ...(wantFraming ? [
+                '- framing: an object with these keys, each a short precise string: ' + FRAMING_PARTS.map(([k, , f]) => `"${k}" (${f})`).join('; ') + '.',
+                '  Framing means ONLY how the camera captured the subject. Ignore split screens, collages, grids, borders, gutters, stickers and text: they are layout, not framing.',
+                `  If the image contains several photos or poses, choose exactly ONE panel${poseRequest ? ` that best matches this requested pose: "${poseRequest}"` : ' that shows the subject most completely'} and describe only that panel. Never merge or list several framings.`
+            ] : []),
             ...(wantBody ? ['- body: overall build and silhouette only (shoulder width relative to the head, waist, overall slim / average / broad build, posture). 1-2 sentences. Never describe chest or breasts.'] : []),
-            ...(sel.includes('custom') ? [
+            ...(sel.includes('custom') && poseRequest ? [
+                `- custom: the user requests this POSE for the subject (written by the user, may be Korean): "${custom}".`,
+                '  Write it as a precise English pose instruction for ONE person: body orientation, stance and weight, arms and hands, legs, head direction. If the reference photo shows a matching pose, follow it; otherwise write the requested pose naturally. Never describe the reference person face or identity, and never add a second person.'
+            ] : sel.includes('custom') ? [
                 `- custom: the user wants to take this from the reference photo (written by the user, may be Korean): "${custom}".`,
                 '  Find that thing in the reference photo and describe it in English so it can be added to another photo: what it is, size relative to the frame, colors, materials/fur/markings, shape, pose or angle. If the user also wrote where to put it (e.g. "왼쪽에" = on the left), end with "Place it: <position in English>".',
                 '  If it is a person, describe only clothing, pose and general look (no face or identity).',
@@ -555,7 +583,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             ] : [])
         ].join('\n'); };
         // ② 기준 사진: 지킬 특징만 (바꿀 요소는 목록에서 뺌) + 지금 화장 상태
-        const keepAreas = ['face', 'hair', 'outfit', 'pose', 'background', 'lighting'].filter(a => !picked.includes(a));
+        const keepAreas = ['face', 'hair', 'outfit', 'pose', 'background', 'lighting'].filter(a => !picked.includes(a) && !(a === 'pose' && poseRequest));
         const replaced = ['hair', 'outfit', 'makeup', 'background', 'lighting'].filter(e => picked.includes(e));
         const baseSystem = [
             'You list the features of the main subject and photo that must be preserved exactly in an image edit.',
@@ -585,13 +613,15 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         const flat = (v) => typeof v === 'string' ? v.trim()
             : v && typeof v === 'object' ? Object.entries(v).filter(([, x]) => typeof x === 'string' || typeof x === 'number').map(([k, x]) => `${k.replace(/_/g, ' ')}: ${cleanVal(x)}`).join('; ') : '';
         const refJ = { ...otJ, makeup: mkJ.makeup };
-        const structured = { hair: HAIR_PARTS, outfit: OUTFIT_PARTS };
+        let framingRaw = otJ.framing && typeof otJ.framing === 'object' ? { ...otJ.framing } : null;   // layout·panel_aspect 판단용 원본
+        const structured = { hair: HAIR_PARTS, outfit: OUTFIT_PARTS, framing: FRAMING_PARTS.filter(([k]) => FRAMING_SHOW.includes(k)) };
         const toText = (k, v) => structured[k] ? partLines(v, structured[k]).join('\n') : flat(v);
         for (const k of [...others, 'framing', 'body']) refJ[k] = toText(k, refJ[k]);
         const missing = [...others.filter(e => !refJ[e]), ...(wantF && !refJ.framing ? ['framing'] : []), ...(wantB && !refJ.body ? ['body'] : [])];
         if (missing.length) {   // 빠진 것만 한 번 더
             const again = await ask(missing.filter(e => e !== 'framing' && e !== 'body'), missing.includes('framing'), missing.includes('body')).catch(() => ({}));
             for (const k of missing) if (toText(k, again[k])) refJ[k] = toText(k, again[k]);
+            if (missing.includes('framing') && again.framing && typeof again.framing === 'object') framingRaw = { ...(framingRaw || {}), ...again.framing };
         }
         if (picked.includes('makeup') && !makeupLines(refJ.makeup).length) {
             const again = await ask(['makeup'], false, false).catch(() => ({}));
@@ -608,7 +638,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         };
         const keep = cleanList(baseJ.keep, 16)
             .filter(k => !picked.some(e => CLASH[e] && CLASH[e].test(k)))
-            .filter(k => !(body === 'reference' && BODY_RX.test(k)) && !(framing === 'reference' && FRAME_RX.test(k)));
+            .filter(k => !(body === 'reference' && BODY_RX.test(k)) && !(framing === 'reference' && FRAME_RX.test(k)) && !(poseRequest && POSE_KEEP_RX.test(k)));
         const subject = ['person', 'animal', 'object', 'scene'].includes(baseJ.subject) ? baseJ.subject : 'person';
         const makeupState = ['bare', 'light', 'full'].includes(baseJ.makeup_state) ? baseJ.makeup_state : 'unknown';
         // 기준 사진에 맞지 않는 요소는 뺌 (자전거 사진에 메이크업 등)
@@ -631,7 +661,11 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         }
         const missedCustom = usable.includes('custom') && !recipes.custom;
         if (!Object.keys(recipes).length) throw Object.assign(new Error('참고 사진에서 고른 요소를 읽지 못했습니다.'), { status: 502 });
-        const framingText = framing === 'reference' && typeof refJ.framing === 'string' ? refJ.framing.trim().slice(0, 500) : '';
+        const framingText = framing === 'reference' && typeof refJ.framing === 'string' ? refJ.framing.trim().slice(0, 900) : '';
+        // 참고 사진이 여러 장 묶음이면 전체 비율(콜라주 비율)이 아니라 고른 한 칸의 비율을 씀
+        const multiPanel = !!(framingRaw && /multiple|several|collage|grid|split|panel/i.test(String(framingRaw.layout || '')));
+        const panelAspect = framingRaw && /^\d{1,2}:\d{1,2}$/.test(String(framingRaw.panel_aspect || '').trim()) ? String(framingRaw.panel_aspect).trim() : '';
+        const outAspect = multiPanel ? panelAspect : refAspect;
         const bodyText = body === 'reference' && typeof refJ.body === 'string' ? refJ.body.trim().slice(0, 400) : '';
 
         // ③ 결정적으로 조립 (모델이 두 사진을 같이 보지 않음)
@@ -641,7 +675,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         const person = subject === 'person';
         const featuresSwap = person && !!recipes.features;
         // 하네스 고정 문구: 인물과 상관없이 늘 같은 규칙
-        const authority = ['facial anatomy', 'identity', ...(body === 'source' ? ['body proportions'] : []), 'expression', 'pose', ...(framing === 'source' ? ['framing'] : []),
+        const authority = ['facial anatomy', 'identity', ...(body === 'source' ? ['body proportions'] : []), 'expression', ...(poseRequest ? [] : ['pose']), ...(framing === 'source' && !poseRequest ? ['framing'] : []),
             ...(picked.includes('background') ? [] : ['background']), ...(picked.includes('lighting') ? [] : ['lighting'])];
         const head = person ? [
             'Edit the source photograph directly. Use it as the ONLY image source.',
@@ -669,7 +703,8 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 'Reproduce colors, coverage, pigment opacity, placement, blending and finish. Allow realistic changes achievable with real makeup (even complexion, covered blemishes and redness) while keeping skin texture, pores and moles visible. Do not confuse anatomical preservation with keeping the bare-faced look.',
                 'Place eyeshadow, eyeliner and lipstick on the source\'s own eyelids, eye shape and lip outline: no new creases, no eye enlargement, no overlining.');
         }
-        if (recipes.custom) change.push('', 'ADD:', `${recipes.custom.replace(/[.\s]*$/, '.')} Blend it naturally with the photo's perspective, scale and lighting.`);
+        if (recipes.custom && poseRequest) change.push('', 'POSE (user request, highest priority):', `${recipes.custom.replace(/[.\s]*$/, '.')} This replaces the source pose. Keep the same single person, face and identity.`);
+        else if (recipes.custom) change.push('', 'ADD:', `${recipes.custom.replace(/[.\s]*$/, '.')} Blend it naturally with the photo's perspective, scale and lighting.`);
         const prompt = [
             ...head,
             '',
@@ -681,22 +716,32 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             ...change.slice(1),
             '',
             'FRAMING:',
-            framing === 'reference'
-                ? `Recompose to match the reference photo's framing${framingText ? `: ${framingText.replace(/[.\s]*$/, '')}` : ''}.${refAspect ? ` Output aspect ratio ${refAspect}.` : ''} Keep the subject's own face and head proportions.`
-                : 'Keep the source image dimensions, aspect ratio, crop, camera distance, angle, head position and head scale. Do not zoom, crop or extend the canvas.',
+            ...(framing === 'reference'
+                ? [`Use the reference photo's camera framing${multiPanel ? ' (one panel of it; ignore its multi-photo layout)' : ''}:`, ...(framingText ? framingText.split('\n') : []),
+                    ...(outAspect ? [`Output aspect ratio ${outAspect}.`] : []),
+                    ...(poseRequest ? ['Adjust this framing so the requested pose fits naturally inside the frame; the pose wins over the reference framing.'] : []),
+                    'Keep the subject\'s own face and head proportions.']
+                : poseRequest
+                ? ['Keep the source camera angle, height, perspective and lighting. Widen or shift the crop only as much as needed to show the requested pose naturally.']
+                : ['Keep the source image dimensions, aspect ratio, crop, camera distance, angle, head position and head scale. Do not zoom, crop or extend the canvas.']),
+            '',
+            'OUTPUT:',
+            collageRequest
+                ? `Follow the user's layout request: "${custom}".`
+                : 'One single continuous photograph: one scene, one moment, one camera viewpoint, the subject appearing once. No split screen, collage, grid, panels, borders, frames within the image or multiple copies of the subject.',
             ...(person ? ['', 'BODY:',
                 body === 'reference'
                     ? `Adjust the body silhouette to: ${bodyText || 'the reference build'} Keep the source face, head size, skin tone and identity.`
                     : 'Keep the source body proportions, shoulder width, neck and build. Fit clothing to the existing body without changing its shape.'] : []),
             '',
             person
-                ? 'PRIORITY: ' + ['the source person\'s facial identity and anatomy', 'expression, pose, framing and lighting as set above',
+                ? 'PRIORITY: ' + ['the source person\'s facial identity and anatomy', ...(poseRequest ? ['the user\'s requested pose', 'the reference camera framing, adapted to that pose', 'a single continuous photograph'] : []), poseRequest ? 'expression and lighting as set above' : 'expression, pose, framing and lighting as set above',
                     ...(recipes.makeup ? ['accurate cosmetic colors, placement and finish'] : []), ...(recipes.hair ? ['hairstyle'] : []), ...(recipes.outfit ? ['clothing and accessories'] : [])]
                     .map((t, i) => `${i + 1}) ${t}`).join(', ') + '. If any styling conflicts with anatomical preservation, preserve the anatomy and adapt the styling.'
                 : 'Change only what is listed above; do not reshape or replace the main subject and add nothing that is not listed.',
             person ? 'Photorealistic, natural skin microtexture, no beauty filter, no text or watermark.' : 'Photorealistic, no text or watermark.'
         ].join('\n');
-        console.log(`[REF_EDIT] ok subject=${subject} makeup=${makeupState} elements=${Object.keys(recipes).join(',')} keep=${keep.length} framing=${framing} body=${body}`);
+        console.log(`[REF_EDIT] ok subject=${subject} makeup=${makeupState} elements=${Object.keys(recipes).join(',')} keep=${keep.length} framing=${framing}${multiPanel ? '(multi)' : ''} body=${body} pose=${poseRequest ? 'yes' : 'no'}`);
         const unread = usable.filter(e => e !== 'custom' && !recipes[e]);
         res.json({ prompt, keep, subject, makeupState, elements: Object.keys(recipes), skipped, unread, custom: recipes.custom ? custom : '', missedCustom: missedCustom ? custom : '' });
     } catch (err) {

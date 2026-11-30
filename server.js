@@ -623,8 +623,9 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             'You list the features of the main subject and photo that must be preserved exactly in an image edit.',
             'First decide what the main subject is: "person", "animal", "object" or "scene" (no clear subject).',
             'Never identify or name a person. Be precise and visual. Describe what is actually there; never assume typical features.',
-            `Return ONLY JSON: {"subject": "person|animal|object|scene", "makeup_state": "bare|light|full|none", "keep": [8-14 short English phrases]} covering these areas where they exist: ${keepAreas.join(', ')}.`,
+            `Return ONLY JSON: {"subject": "person|animal|object|scene", "makeup_state": "bare|light|full|none", "build": "...", "keep": [8-14 short English phrases]} covering these areas where they exist: ${keepAreas.join(', ')}.`,
             'makeup_state (person only, else "none"): "bare" if the face shows no visible makeup, "light" for subtle makeup, "full" for clearly visible makeup.',
+            'build (person only, else "none"): a neutral, non-sexual fit-and-proportion note for keeping the body unchanged: overall build (slim / average / curvy / broad), shoulder width, and bust volume as one of small / medium / full, judged only from what is visible.',
             ...(replaced.length ? [`Do NOT mention these at all, they will be replaced: ${replaced.map(e => ({ hair: 'hair or bangs', outfit: 'clothing, shoulders, neckline or accessories', makeup: 'makeup', background: 'background', lighting: 'lighting' })[e]).join('; ')}.`] : []),
             picked.includes('features')
                 ? 'If subject is person, for the face include ONLY: face shape and jawline, forehead and hairline, skin tone and texture, distinctive marks (moles, freckles). Do NOT list eyes, eyelids, eyebrows, nose or lips - those will be replaced.'
@@ -676,6 +677,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             .filter(k => !(body === 'reference' && BODY_RX.test(k)) && !(framing === 'reference' && FRAME_RX.test(k)) && !(poseRequest && POSE_KEEP_RX.test(k)));
         const subject = ['person', 'animal', 'object', 'scene'].includes(baseJ.subject) ? baseJ.subject : 'person';
         const makeupState = ['bare', 'light', 'full'].includes(baseJ.makeup_state) ? baseJ.makeup_state : 'unknown';
+        const baseBuild = subject === 'person' && typeof baseJ.build === 'string' && !/^none\.?$/i.test(baseJ.build.trim()) ? cleanVal(baseJ.build, 160) : '';   // 프레임 밖 몸을 새로 그릴 때 기준 체형을 붙잡아 둘 기준
         // 기준 사진에 맞지 않는 요소는 뺌 (자전거 사진에 메이크업 등)
         const FITS = { makeup: ['person'], hair: ['person'], features: ['person'], outfit: ['person', 'animal'] };
         const skipped = picked.filter(e => FITS[e] && !FITS[e].includes(subject));
@@ -783,8 +785,8 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 : 'One single continuous photograph: one scene, one moment, one camera viewpoint, the subject appearing once. No split screen, collage, grid, panels, borders, frames within the image or multiple copies of the subject.',
             ...(person ? ['', 'BODY:',
                 body === 'reference'
-                    ? `Adjust the body silhouette to: ${bodyText || 'the reference build'} Keep the source face, head size, skin tone and identity.`
-                    : 'Keep the source body proportions, shoulder width, neck, bust size and build. Fit clothing to the existing body without changing its shape: a low or open neckline shows the source body as it is and never enlarges, lifts or reshapes the bust, waist or hips. Where the frame shows more of the body than the source photo does, continue the source build naturally instead of copying the reference body.'] : []),
+                    ? `Adjust the body silhouette to: ${bodyText || 'the reference build.'} Keep the source face, head size, skin tone and identity.`
+                    : 'Keep the source body proportions, shoulder width, neck, bust size and build. Fit clothing to the existing body without changing its shape: a low or open neckline shows the source body as it is and never enlarges, lifts or reshapes the bust, waist or hips. Where the frame shows more of the body than the source photo does, continue the source build naturally instead of copying the reference body.' + (baseBuild ? ` Source build to keep: ${baseBuild}. Do not make any part of the body larger or curvier than this, even under a low neckline.` : '')] : []),
             '',
             person
                 ? 'PRIORITY: ' + ['the source person\'s facial identity and anatomy', ...(poseRequest ? ['the user\'s requested pose', 'the reference camera framing, adapted to that pose', 'a single continuous photograph'] : []), poseRequest ? 'expression and lighting as set above' : 'expression, pose, framing and lighting as set above',

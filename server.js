@@ -498,6 +498,7 @@ const OUTFIT_PARTS = [
 ];
 // 구도는 '촬영 방식'만 가져온다. 참고 사진이 분할·콜라주여도 레이아웃은 가져오지 않음
 const FRAMING_PARTS = [
+    ['panel_count', 'Panel count', 'how many SEPARATE photos are placed side by side or in a grid inside this one image, divided by visible borders or gaps: an integer. A normal single photograph is 1, even with blur, curtains, mirrors or reflections'],
     ['layout', 'Layout', '"single photo" or "multiple photos" (split screen, collage, grid, several frames or panels in one image)'],
     ['chosen_panel', 'Chosen panel', 'if multiple photos: which ONE panel you used and why; else "n/a"'],
     ['shot_size', 'Shot size', 'extreme close-up / close-up / head-and-shoulders / chest-up / waist-up / knee-up / full body'],
@@ -682,7 +683,9 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         // 참고 사진이 여러 장 묶음이면 전체 비율(콜라주 비율)이 아니라 고른 한 칸의 비율을 씀
         const layoutTxt = String(framingRaw?.layout || '').trim();
         // '단일 사진(분할·패널 없음)'처럼 부정형으로 단어만 나와도 분할로 오인하지 않게: 'single'이 있으면 단일
-        const multiPanel = !!layoutTxt && !/\b(single|one photo|not? (a )?(split|collage|grid|multiple))\b/i.test(layoutTxt) && /multiple|several|collage|grid|split|panels/i.test(layoutTxt);
+        const panelCount = parseInt(String(framingRaw?.panel_count ?? ''), 10);
+        // 모델이 분할이라고 우겨도 칸 수가 2 이상이라고 '숫자로' 답해야 분할로 인정
+        const multiPanel = panelCount >= 2 && !!layoutTxt && !/\b(single|one photo|not? (a )?(split|collage|grid|multiple))\b/i.test(layoutTxt) && /multiple|several|collage|grid|split|panels/i.test(layoutTxt);
         const panelAspect = framingRaw && /^\d{1,2}:\d{1,2}$/.test(String(framingRaw.panel_aspect || '').trim()) ? String(framingRaw.panel_aspect).trim() : '';
         const outAspect = multiPanel ? (panelAspect || refAspect) : (refAspect || panelAspect);
         const bodyText = body === 'reference' && typeof refJ.body === 'string' ? refJ.body.trim().slice(0, 400) : '';
@@ -760,7 +763,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 : 'Change only what is listed above; do not reshape or replace the main subject and add nothing that is not listed.',
             person ? 'Photorealistic, natural skin microtexture, no beauty filter, no text or watermark.' : 'Photorealistic, no text or watermark.'
         ].join('\n');
-        console.log(`[REF_EDIT] ok subject=${subject} makeup=${makeupState} elements=${Object.keys(recipes).join(',')} keep=${keep.length} framing=${framing}${multiPanel ? '(multi)' : ''} body=${body} pose=${poseRequest ? 'yes' : 'no'}`);
+        console.log(`[REF_EDIT] ok subject=${subject} makeup=${makeupState} elements=${Object.keys(recipes).join(',')} keep=${keep.length} framing=${framing}${multiPanel ? '(multi)' : ''} panels=${framingRaw ? `${String(framingRaw.panel_count ?? '-')}/${String(framingRaw.layout ?? '-').slice(0, 40)}` : '-'} aspect=${outAspect || '-'} body=${body} pose=${poseRequest ? 'yes' : 'no'}`);
         const unread = usable.filter(e => e !== 'custom' && !recipes[e]);   // pose는 사용자 문장으로 항상 채워짐
         res.json({ prompt, keep, subject, makeupState, elements: Object.keys(recipes), skipped, unread, custom: recipes.custom ? custom : '', missedCustom: missedCustom ? custom : '' });
     } catch (err) {

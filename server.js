@@ -506,16 +506,19 @@ const FRAMING_PARTS = [
     ['camera_angle', 'Camera angle', 'frontal / three-quarter / profile / from behind, and any tilt'],
     ['distance_perspective', 'Distance and perspective', 'close wide-angle (selfie distortion) / normal / far telephoto (compressed)'],
     ['subject_position', 'Subject position', 'where the subject sits in the frame (centered, left third, head near the top...)'],
+    ['head_size', 'Head size in frame', 'how much of the frame HEIGHT the head (chin to top of head) fills, as a rough fraction like "about 1/3" or "about 1/5"'],
+    ['crop_edges', 'Crop edges', 'exactly where the frame cuts: space above the head (none / tight / a little / a lot), where the bottom edge cuts the body (e.g. "just below the bust", "at the waist"), and whether the shoulders touch the side edges'],
+    ['body_turn', 'Body and head turn', 'shoulders square to camera or turned (which way, how much), head tilt (none / slight left / slight right as seen by the viewer)'],
     ['body_coverage', 'Body coverage', 'from where to where the body is visible, e.g. "head to mid-thigh"; must agree with shot_size'],
     ['panel_aspect', 'Panel aspect', 'if multiple photos: aspect ratio of the chosen panel, one of 1:1, 4:5, 3:4, 2:3, 9:16, 5:4, 4:3, 3:2, 16:9; else "n/a"']
 ];
-const FRAMING_SHOW = ['shot_size', 'camera_height', 'camera_angle', 'distance_perspective', 'subject_position', 'body_coverage'];
+const FRAMING_SHOW = ['shot_size', 'camera_height', 'camera_angle', 'distance_perspective', 'subject_position', 'head_size', 'crop_edges', 'body_turn', 'body_coverage'];
 // 기타 칸에 적은 게 '포즈'면 물건 추가가 아니라 포즈 변경으로 처리
 const POSE_RX = /(포즈|자세|서\s*있|서서|일어|앉|누워|눕|걷|걸어|뛰|달리|점프|기대|팔짱|손을|손으로|팔을|다리를|무릎|뒤돌|돌아|옆모습|전신|\bpose\b|\bstanding\b|\bsitting\b|\blying\b|\bwalking\b|\brunning\b|\bjumping\b|\bleaning\b|full[- ]body)/i;
 const COLLAGE_RX = /(분할|콜라주|네컷|4컷|여러\s*장|그리드|collage|grid|split[- ]?screen|panels?)/i;
 const POSE_KEEP_RX = /\b(pose|posture|tilt(ed)?|seated|sitting|standing|leaning|crossed|arms?|hands?|turned|facing)\b/i;
 const BODY_RX = /\b(body|build|shoulders?|chest|waist|torso|slim|broad|physique|neck)\b/i;
-const FRAME_RX = /\b(framing|framed|crop(ped)?|close-?up|camera|angle|centered|composition|head-and-shoulders|selfie)\b/i;
+const FRAME_RX = /\b(framing|framed|crop(ped)?|close-?up|camera|angle|centered|composition|head-and-shoulders|selfie|tilt(ed|ing)?|turned)\b/i;   // 머리 기울기·몸 돌림도 구도에서 가져옴
 const cleanVal = (v, max = 120) => String(v).replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 function partLines(m, PARTS) {
     if (typeof m === 'string') return m.trim() ? [m.trim().slice(0, 1100)] : [];

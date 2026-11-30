@@ -485,7 +485,9 @@ const HAIR_PARTS = [
 ];
 const OUTFIT_PARTS = [
     ['garment', 'Garment', 'type (camisole, slip top, bra top, t-shirt, blouse, dress...) and color'],
-    ['fabric', 'Fabric', 'material look and finish (matte / satin / knit / lace / sheer)'],
+    ['fabric', 'Main fabric', 'material look, color and finish of the MAIN body of the garment only (matte jersey / satin / knit / lace / sheer); say "all-over lace" only if lace really covers the whole garment'],
+    ['sections', 'Sections, top to bottom', 'if parts of the garment differ in fabric or color, list each zone in order with its own material and color, separated by "; " (e.g. "bust cups: white lace; under-bust band: black with small bow; skirt: plain black jersey; hem: white lace trim"), or "none" if the garment is uniform'],
+    ['length', 'Length', 'crop / waist / hip / mini (upper thigh) / above knee / knee / midi / maxi'],
     ['straps', 'Straps', 'none / spaghetti (very thin) / thin / medium (about a finger wide) / wide; single or double'],
     ['neckline', 'Neckline', 'scoop / cowl-draped / V / square / sweetheart / straight / halter, and how low'],
     ['neckline_detail', 'Neckline detail', 'folds, gathers, twist, lace trim, or "none"'],
@@ -513,7 +515,7 @@ const COLLAGE_RX = /(분할|콜라주|네컷|4컷|여러\s*장|그리드|collage
 const POSE_KEEP_RX = /\b(pose|posture|tilt(ed)?|seated|sitting|standing|leaning|crossed|arms?|hands?|turned|facing)\b/i;
 const BODY_RX = /\b(body|build|shoulders?|chest|waist|torso|slim|broad|physique|neck)\b/i;
 const FRAME_RX = /\b(framing|framed|crop(ped)?|close-?up|camera|angle|centered|composition|head-and-shoulders|selfie)\b/i;
-const cleanVal = (v) => String(v).replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+const cleanVal = (v, max = 120) => String(v).replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 function partLines(m, PARTS) {
     if (typeof m === 'string') return m.trim() ? [m.trim().slice(0, 1100)] : [];
     if (!m || typeof m !== 'object') return [];
@@ -522,7 +524,7 @@ function partLines(m, PARTS) {
         const v = m[key];
         if (!v) continue;
         if (key === 'bangs' && typeof v === 'string' && /^none\.?$/i.test(v.trim())) { out.push('- Bangs: none (forehead fully exposed, no fringe).'); continue; }   // '앞머리 없음'은 지워야 할 정보
-        if (typeof v === 'string') { if (v.trim() && !/^none\.?$/i.test(v.trim())) out.push(`- ${label}: ${cleanVal(v)}`); continue; }
+        if (typeof v === 'string') { if (v.trim() && !/^none\.?$/i.test(v.trim())) out.push(`- ${label}: ${cleanVal(v, key === 'sections' ? 260 : 120)}`); continue; }
         if (typeof v !== 'object') continue;
         const parts = Object.entries(v).filter(([k, x]) => /^[a-z_]{2,30}$/.test(k) && (typeof x === 'string' || typeof x === 'number') && String(x).trim() && !/^(none|n\/a|-)\.?$/i.test(String(x).trim()))
             .slice(0, 8).map(([k, x]) => `${k.replace(/_/g, ' ')} ${cleanVal(x)}`);

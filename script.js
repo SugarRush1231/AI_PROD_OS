@@ -5025,7 +5025,8 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   const runBtn = document.getElementById('refedit-run');
   if (!panel || !toggle || !input || !runBtn) return;
   const imgs = { base: null, reference: null };
-  let refAspect = '', refLayout = '';
+  let refAspect = '', refLayout = '', baseAspect = '';
+  const nearestAspect = (r) => r ? ['1:1', '4:5', '3:4', '2:3', '9:16', '5:4', '4:3', '3:2', '16:9'].map(t => [t, t.split(':').reduce((a, b) => a / b)]).sort((x, y) => Math.abs(x[1] - r) - Math.abs(y[1] - r))[0][0] : '';
   // 분할·콜라주 사진은 칸 사이에 '한 색으로 곧게 뻗은 얇은 띠'가 있다. 그 띠가 가운데 영역에 있으면 여러 장짜리로 본다
   function hasGutter(im) {
     try {
@@ -5095,6 +5096,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     const data = await shrinkImageFile(file, 1024);
     if (!data) { alert('사진을 열 수 없습니다.'); return; }
     imgs[slot] = data;
+    if (slot === 'base') { const im = new Image(); im.src = data; await im.decode().catch(() => {}); baseAspect = nearestAspect(im.naturalWidth / im.naturalHeight); }
     if (slot === 'reference') {   // 참고 사진 비율 (구도를 '참고 사진처럼'으로 할 때 씀): 흔한 비율 중 가장 가까운 것
       const im = new Image(); im.src = data; await im.decode().catch(() => {});
       const r = im.naturalWidth / im.naturalHeight;
@@ -5146,7 +5148,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ base: imgs.base, reference: imgs.reference, elements: picked(), custom: customText(),
           framing: panel.querySelector('input[name="refedit-framing"]:checked')?.value || 'source',
-          body: panel.querySelector('input[name="refedit-body"]:checked')?.value || 'source', refAspect, refLayout })
+          body: panel.querySelector('input[name="refedit-body"]:checked')?.value || 'source', refAspect, refLayout, baseAspect, aspect: panel.querySelector('input[name="refedit-aspect"]:checked')?.value || 'source' })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || '사진 분석에 실패했습니다.');

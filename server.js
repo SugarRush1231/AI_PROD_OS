@@ -558,6 +558,8 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         const framing = req.body.framing === 'reference' ? 'reference' : 'source';
         const body = req.body.body === 'reference' ? 'reference' : 'source';
         const refAspect = typeof req.body.refAspect === 'string' && /^\d{1,2}:\d{1,2}$/.test(req.body.refAspect) ? req.body.refAspect : '';
+        const baseAspect = typeof req.body.baseAspect === 'string' && /^\d{1,2}:\d{1,2}$/.test(req.body.baseAspect) ? req.body.baseAspect : '';
+        const aspectChoice = req.body.aspect === 'reference' ? 'reference' : 'source';   // 비율 버튼: 기본은 기준 사진 비율
 
         // ① 참고 사진: 고른 요소의 레시피만 (얼굴 생김새는 절대 쓰지 않음)
         // 한 번에 너무 많이 물으면 모델이 일부만 답함(메이크업만 오고 헤어·의상 누락) → 메이크업 따로, 나머지 따로, 빠진 건 한 번 더
@@ -691,7 +693,10 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         const clientSingle = req.body.refLayout === 'single';   // 브라우저가 픽셀로 칸 사이 경계선을 못 찾았으면 한 장짜리
         const multiPanel = !clientSingle && panelCount >= 2 && !!layoutTxt && !/\b(single|one photo|not? (a )?(split|collage|grid|multiple))\b/i.test(layoutTxt) && /multiple|several|collage|grid|split|panels/i.test(layoutTxt);
         const panelAspect = framingRaw && /^\d{1,2}:\d{1,2}$/.test(String(framingRaw.panel_aspect || '').trim()) ? String(framingRaw.panel_aspect).trim() : '';
-        const outAspect = multiPanel ? (panelAspect || refAspect) : (refAspect || panelAspect);
+        const outAspect = aspectChoice === 'source' ? baseAspect : (multiPanel ? (panelAspect || refAspect) : (refAspect || panelAspect));
+        // 비율 버튼이 '기준 사진 그대로'면 그 비율을 꼭 지킴(포즈 때문에 늘리지 않음)
+        const aspectLine = !outAspect ? [] : aspectChoice === 'source' ? [`Output aspect ratio ${outAspect}, the same as the source photo. Fit the framing inside this ratio.`]
+            : poseRequest ? [`Output aspect ratio ${outAspect}, or a taller portrait ratio if needed to fit the requested pose without cropping it awkwardly.`] : [`Output aspect ratio ${outAspect}.`];
         const bodyText = body === 'reference' && typeof refJ.body === 'string'
             // 체형에 포즈(팔·손·기울기)가 섞여 오면 그 문장은 버림: 포즈는 기타 칸에 적은 것만 따름
             ? refJ.body.split(/(?<=[.!?])\s+/).filter(x => !/\b(arms?|hands?|fingers?|chin|lean(s|ing)?|raised|posture|pose[sd]?|tilt(ed|s)?|gestur\w*)\b/i.test(x)).join(' ').trim().slice(0, 400) : '';
@@ -746,13 +751,15 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             'FRAMING:',
             ...(framing === 'reference'
                 ? [`Use the reference photo's camera framing${multiPanel ? ' (one panel of it; ignore its multi-photo layout)' : ''}:`, ...(framingText ? framingText.split('\n') : []),
-                    ...(outAspect ? [poseRequest ? `Output aspect ratio ${outAspect}, or a taller portrait ratio if needed to fit the requested pose without cropping it awkwardly.` : `Output aspect ratio ${outAspect}.`] : []),
+                    ...aspectLine,
                     ...(poseRequest ? ['Adjust this framing so the requested pose fits naturally inside the frame; the pose wins over the reference framing.'] : []),
                     'This is a requested re-framing, not a light touch-up: do NOT keep the source crop. If the source shows less of the body than the coverage above (for example only the upper chest when the frame must reach below the bust), zoom out and extend the image downward and sideways until the bottom edge and body coverage match exactly, and scale the head down to the head size above. If the source shows more, crop in.',
                     'Draw the newly revealed body as a natural continuation of the source person\'s own build, skin tone and the requested outfit.',
                     'Keep the subject\'s own face and head proportions.']
                 : poseRequest
-                ? ['Keep the source camera angle, height, perspective and lighting. Widen or shift the crop only as much as needed to show the requested pose naturally.']
+                ? ['Keep the source camera angle, height, perspective and lighting. Widen or shift the crop only as much as needed to show the requested pose naturally.', ...aspectLine]
+                : aspectChoice === 'reference' && outAspect
+                ? ['Keep the source camera distance, angle, head position and head scale.', `Change only the output aspect ratio to ${outAspect}: extend the canvas with matching background (and continue the body or outfit naturally where needed); never stretch, squash or crop into the face.`]
                 : ['Keep the source image dimensions, aspect ratio, crop, camera distance, angle, head position and head scale. Do not zoom, crop or extend the canvas.']),
             '',
             'OUTPUT:',
@@ -771,7 +778,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 : 'Change only what is listed above; do not reshape or replace the main subject and add nothing that is not listed.',
             person ? 'Photorealistic, natural skin microtexture, no beauty filter, no text or watermark.' : 'Photorealistic, no text or watermark.'
         ].join('\n');
-        console.log(`[REF_EDIT] ok subject=${subject} makeup=${makeupState} elements=${Object.keys(recipes).join(',')} keep=${keep.length} framing=${framing}${multiPanel ? '(multi)' : ''} panels=${framingRaw ? `${String(framingRaw.panel_count ?? '-')}/${String(framingRaw.layout ?? '-').slice(0, 40)}` : '-'} aspect=${outAspect || '-'} client=${req.body.refLayout || '-'} body=${body} pose=${poseRequest ? 'yes' : 'no'}`);
+        console.log(`[REF_EDIT] ok subject=${subject} makeup=${makeupState} elements=${Object.keys(recipes).join(',')} keep=${keep.length} framing=${framing}${multiPanel ? '(multi)' : ''} panels=${framingRaw ? `${String(framingRaw.panel_count ?? '-')}/${String(framingRaw.layout ?? '-').slice(0, 40)}` : '-'} aspect=${aspectChoice}:${outAspect || '-'} client=${req.body.refLayout || '-'} body=${body} pose=${poseRequest ? 'yes' : 'no'}`);
         const unread = usable.filter(e => e !== 'custom' && !recipes[e]);   // pose는 사용자 문장으로 항상 채워짐
         res.json({ prompt, keep, subject, makeupState, elements: Object.keys(recipes), skipped, unread, custom: recipes.custom ? custom : '', missedCustom: missedCustom ? custom : '' });
     } catch (err) {

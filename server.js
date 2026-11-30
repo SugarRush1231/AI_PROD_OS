@@ -489,8 +489,8 @@ const OUTFIT_PARTS = [
     ['sections', 'Sections, top to bottom', 'if parts of the garment differ in fabric or color, list each zone in order with its own material and color, separated by "; " (e.g. "bust cups: white lace; under-bust band: black with small bow; skirt: plain black jersey; hem: white lace trim"), or "none" if the garment is uniform'],
     ['length', 'Length', 'crop / waist / hip / mini (upper thigh) / above knee / knee / midi / maxi'],
     ['straps', 'Straps', 'none / spaghetti (very thin) / thin / medium (about a finger wide) / wide; single or double'],
-    ['neckline', 'Neckline', 'scoop / cowl-draped / V / square / sweetheart / straight / halter, and how low'],
-    ['neckline_detail', 'Neckline detail', 'folds, gathers, twist, lace trim, or "none"'],
+    ['neckline', 'Neckline', 'scoop / cowl-draped / V / square / sweetheart / straight / halter / deep center-front slit or placket opening, and how low'],
+    ['neckline_detail', 'Neckline detail', 'trim, lace, folds, gathers, grommets, buttons, ties or bow, AND where they run (along the neckline edge / down the center front / on the straps), or "none"'],
     ['fit', 'Fit', 'tight / fitted / relaxed / loose'],
     ['necklace', 'Necklace', 'chain thickness and color, length (choker / collarbone / mid-chest / long), pendant SHAPE (flower, heart, bar, drop, geometric...), pendant size, or "none"'],
     ['earrings', 'Earrings', 'type, material, size, or "none" if not visible'],
@@ -680,9 +680,11 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         if (!Object.keys(recipes).length) throw Object.assign(new Error('참고 사진에서 고른 요소를 읽지 못했습니다.'), { status: 502 });
         const framingText = framing === 'reference' && typeof refJ.framing === 'string' ? refJ.framing.trim().slice(0, 900) : '';
         // 참고 사진이 여러 장 묶음이면 전체 비율(콜라주 비율)이 아니라 고른 한 칸의 비율을 씀
-        const multiPanel = !!(framingRaw && /multiple|several|collage|grid|split|panel/i.test(String(framingRaw.layout || '')));
+        const layoutTxt = String(framingRaw?.layout || '').trim();
+        // '단일 사진(분할·패널 없음)'처럼 부정형으로 단어만 나와도 분할로 오인하지 않게: 'single'이 있으면 단일
+        const multiPanel = !!layoutTxt && !/\b(single|one photo|not? (a )?(split|collage|grid|multiple))\b/i.test(layoutTxt) && /multiple|several|collage|grid|split|panels/i.test(layoutTxt);
         const panelAspect = framingRaw && /^\d{1,2}:\d{1,2}$/.test(String(framingRaw.panel_aspect || '').trim()) ? String(framingRaw.panel_aspect).trim() : '';
-        const outAspect = multiPanel ? panelAspect : refAspect;
+        const outAspect = multiPanel ? (panelAspect || refAspect) : (refAspect || panelAspect);
         const bodyText = body === 'reference' && typeof refJ.body === 'string' ? refJ.body.trim().slice(0, 400) : '';
 
         // ③ 결정적으로 조립 (모델이 두 사진을 같이 보지 않음)

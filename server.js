@@ -427,7 +427,7 @@ const REF_ELEMENTS = {
     features: { ko: '이목구비', recipe: 'the FACIAL FEATURES as shapes only: eye shape and size, eyelid type (single / double / inner double and crease height), outer eye corner angle, eyebrow shape and thickness, nose shape (bridge height, tip, nostril width), lip shape and fullness. NEVER name or identify the person and never mention age, ethnicity, skin, face outline or hair.' },
     color: { ko: '색감', recipe: 'the COLOR GRADING only: overall palette, white balance, saturation, contrast curve, highlights/shadows tint, film-like or clean look.' }
 };
-async function groqVisionJSON(systemPrompt, image, userText) {
+async function groqVisionJSON(systemPrompt, image, userText, temperature = 0.2) {
     const keys = [process.env.GROQ_API_KEY, process.env.GROQ_API_KEY_2, process.env.GROQ_API_KEY_3]
         .filter(k => k && k.length > 10 && !k.includes('your-'));
     if (!keys.length) throw Object.assign(new Error('AI 키가 설정되지 않았습니다.'), { status: 503 });
@@ -435,7 +435,7 @@ async function groqVisionJSON(systemPrompt, image, userText) {
     for (const key of keys) {
         for (const model of VISION_MODELS) {
             const body = {
-                model, temperature: 0.2, max_completion_tokens: 1800, response_format: { type: 'json_object' },
+                model, temperature, max_completion_tokens: 1800, response_format: { type: 'json_object' },
                 messages: [
                     { role: 'system', content: systemPrompt },
                     { role: 'user', content: [{ type: 'text', text: userText }, { type: 'image_url', image_url: { url: image } }] }
@@ -470,7 +470,7 @@ const MAKEUP_PARTS = [
     ['eyeliner', 'Eyeliner', 'color, thickness, extension (none / short horizontal / winged), placement (lash roots, tightline)'],
     ['mascara', 'Mascara', 'color, volume, length enhancement, curl'],
     ['blush', 'Blush', 'color, pigmentation, placement'],
-    ['lipstick', 'Lips', 'hue family first (blue-red / rose-red / pink / coral / orange-red / brick / berry / nude), then precise color name, saturation, opacity, finish (matte / velvet / satin / gloss), edge (sharp / softly diffused), gradient']
+    ['lipstick', 'Lips', 'hue_family (blue-red / rose-red / pink / coral / orange-red / brick / berry / nude), color (precise name), saturation, opacity, finish (matte / velvet / satin / gloss), edge (sharp / softly diffused), gradient']
 ];
 // 헤어·의상도 칸을 나눠서 묻는다: 문장 한 덩어리로 받으면 '양쪽 다 앞으로', '얇은 끈', '작은 펜던트'처럼 뭉뚱그림
 const HAIR_PARTS = [
@@ -503,7 +503,7 @@ const FRAMING_PARTS = [
     ['camera_angle', 'Camera angle', 'frontal / three-quarter / profile / from behind, and any tilt'],
     ['distance_perspective', 'Distance and perspective', 'close wide-angle (selfie distortion) / normal / far telephoto (compressed)'],
     ['subject_position', 'Subject position', 'where the subject sits in the frame (centered, left third, head near the top...)'],
-    ['body_coverage', 'Body coverage', 'which body parts are inside the frame and where the frame cuts the body'],
+    ['body_coverage', 'Body coverage', 'from where to where the body is visible, e.g. "head to mid-thigh"; must agree with shot_size'],
     ['panel_aspect', 'Panel aspect', 'if multiple photos: aspect ratio of the chosen panel, one of 1:1, 4:5, 3:4, 2:3, 9:16, 5:4, 4:3, 3:2, 16:9; else "n/a"']
 ];
 const FRAMING_SHOW = ['shot_size', 'camera_height', 'camera_angle', 'distance_perspective', 'subject_position', 'body_coverage'];
@@ -585,7 +585,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             ...(wantBody ? ['- body: overall build and silhouette only (shoulder width relative to the head, waist, overall slim / average / broad build, posture). 1-2 sentences. Never describe chest or breasts.'] : []),
             ...(wantPose ? [
                 `- pose: the user requests this POSE for the subject (written by the user, may be Korean): "${poseRequest}".`,
-                '  Write it as a precise English pose instruction for ONE person: body orientation, stance and weight, arms and hands, legs, head direction. If the reference photo shows a matching pose, follow it; otherwise write the requested pose naturally. Never describe the reference person face or identity, and never add a second person.'
+                '  Write it as a precise English pose instruction for ONE person: body orientation, stance and weight, arms and hands, legs, head direction. Follow ONLY what the user wrote; for body parts the user did not mention use a neutral, natural default (arms relaxed at the sides, head facing the camera). Do not copy extra gestures from the reference photo. Never describe the reference person face or identity, and never add a second person.'
             ] : []),
             ...(sel.includes('custom') ? [
                 `- custom: the user wants to take this from the reference photo (written by the user, may be Korean): "${custom}".`,
@@ -606,7 +606,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             ...(replaced.length ? [`Do NOT mention these at all, they will be replaced: ${replaced.map(e => ({ hair: 'hair or bangs', outfit: 'clothing, shoulders, neckline or accessories', makeup: 'makeup', background: 'background', lighting: 'lighting' })[e]).join('; ')}.`] : []),
             picked.includes('features')
                 ? 'If subject is person, for the face include ONLY: face shape and jawline, forehead and hairline, skin tone and texture, distinctive marks (moles, freckles). Do NOT list eyes, eyelids, eyebrows, nose or lips - those will be replaced.'
-                : 'If subject is person, always include for the face: eyelid type (single/double/inner double), eye shape and size, eyebrow shape, nose shape, lip shape and fullness, face shape and jawline, skin tone and texture, distinctive marks (e.g. "monolid eyes with no double eyelid crease", "oval face with soft jawline").',
+                : 'If subject is person, always include for the face: eyelid type (exactly one of: "monolid (no visible crease)", "inner double eyelid (crease hidden at the inner corner)", "double eyelid (visible crease across the lid)"; look closely at both eyes), eye shape and size, eyebrow shape, nose shape, lip shape and fullness, face shape and jawline, skin tone and texture, distinctive marks (e.g. "monolid eyes with no double eyelid crease", "oval face with soft jawline").',
             'If subject is animal: species/breed look, fur color and markings, eye color, ear and face shape, body pose.',
             'If subject is object: shape, proportions, materials, colors, labels/logos as printed, position and angle.',
             'If scene: layout, main structures, perspective and camera position.',
@@ -616,11 +616,11 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         const others = picked.filter(e => e !== 'makeup');
         const wantF = framing === 'reference', wantB = body === 'reference';
         const wantP = !!poseRequest;
-        const ask = (sel, f, b, p) => groqVisionJSON(refSystemFor(sel, f, b, p), reference, 'Extract only the requested recipes as JSON.');
+        const ask = (sel, f, b, p) => groqVisionJSON(refSystemFor(sel, f, b, p), reference, 'Extract only the requested recipes as JSON.', (f || p) ? 0 : 0.2);
         const [mkJ, otJ, baseJ] = await Promise.all([
             picked.includes('makeup') ? ask(['makeup'], false, false).catch(() => ({})) : {},
             (others.length || wantF || wantB || wantP) ? ask(others, wantF, wantB, wantP).catch(() => ({})) : {},
-            groqVisionJSON(baseSystem, base, 'List what must be preserved as JSON.')
+            groqVisionJSON(baseSystem, base, 'List what must be preserved as JSON.', 0)
         ]);
         // 객체로 답해도 글로 펴서 받음 ({"color": "...", "length": "..."} → "color ...; length ...")
         const flat = (v) => typeof v === 'string' ? v.trim()
@@ -733,7 +733,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             'FRAMING:',
             ...(framing === 'reference'
                 ? [`Use the reference photo's camera framing${multiPanel ? ' (one panel of it; ignore its multi-photo layout)' : ''}:`, ...(framingText ? framingText.split('\n') : []),
-                    ...(outAspect ? [`Output aspect ratio ${outAspect}.`] : []),
+                    ...(outAspect ? [poseRequest ? `Output aspect ratio ${outAspect}, or a taller portrait ratio if needed to fit the requested pose without cropping it awkwardly.` : `Output aspect ratio ${outAspect}.`] : []),
                     ...(poseRequest ? ['Adjust this framing so the requested pose fits naturally inside the frame; the pose wins over the reference framing.'] : []),
                     'Keep the subject\'s own face and head proportions.']
                 : poseRequest

@@ -588,7 +588,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 '  Framing means ONLY how the camera captured the subject. Ignore split screens, collages, grids, borders, gutters, stickers and text: they are layout, not framing.',
                 `  If the image contains several photos or poses, choose exactly ONE panel${poseRequest ? ` that best matches this requested pose: "${poseRequest}"` : ' that shows the subject most completely'} and describe only that panel. Never merge or list several framings.`
             ] : []),
-            ...(wantBody ? ['- body: overall build and silhouette only (shoulder width relative to the head, waist, overall slim / average / broad build, posture). 1-2 sentences. Never describe chest or breasts.'] : []),
+            ...(wantBody ? ['- body: overall build and silhouette only (shoulder width relative to the head, waist, overall slim / average / broad build). 1-2 sentences. Never describe chest or breasts, and never describe pose, posture, lean, arms or hands.'] : []),
             ...(wantPose ? [
                 `- pose: the user requests this POSE for the subject (written by the user, may be Korean): "${poseRequest}".`,
                 '  Write it as a precise English pose instruction for ONE person: body orientation, stance and weight, arms and hands, legs, head direction. Follow ONLY what the user wrote; for body parts the user did not mention use a neutral, natural default (arms relaxed at the sides, head facing the camera). Do not copy extra gestures from the reference photo. Never describe the reference person face or identity, and never add a second person.'
@@ -688,10 +688,13 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         // '단일 사진(분할·패널 없음)'처럼 부정형으로 단어만 나와도 분할로 오인하지 않게: 'single'이 있으면 단일
         const panelCount = parseInt(String(framingRaw?.panel_count ?? ''), 10);
         // 모델이 분할이라고 우겨도 칸 수가 2 이상이라고 '숫자로' 답해야 분할로 인정
-        const multiPanel = panelCount >= 2 && !!layoutTxt && !/\b(single|one photo|not? (a )?(split|collage|grid|multiple))\b/i.test(layoutTxt) && /multiple|several|collage|grid|split|panels/i.test(layoutTxt);
+        const clientSingle = req.body.refLayout === 'single';   // 브라우저가 픽셀로 칸 사이 경계선을 못 찾았으면 한 장짜리
+        const multiPanel = !clientSingle && panelCount >= 2 && !!layoutTxt && !/\b(single|one photo|not? (a )?(split|collage|grid|multiple))\b/i.test(layoutTxt) && /multiple|several|collage|grid|split|panels/i.test(layoutTxt);
         const panelAspect = framingRaw && /^\d{1,2}:\d{1,2}$/.test(String(framingRaw.panel_aspect || '').trim()) ? String(framingRaw.panel_aspect).trim() : '';
         const outAspect = multiPanel ? (panelAspect || refAspect) : (refAspect || panelAspect);
-        const bodyText = body === 'reference' && typeof refJ.body === 'string' ? refJ.body.trim().slice(0, 400) : '';
+        const bodyText = body === 'reference' && typeof refJ.body === 'string'
+            // 체형에 포즈(팔·손·기울기)가 섞여 오면 그 문장은 버림: 포즈는 기타 칸에 적은 것만 따름
+            ? refJ.body.split(/(?<=[.!?])\s+/).filter(x => !/\b(arms?|hands?|fingers?|chin|lean(s|ing)?|raised|posture|pose[sd]?|tilt(ed|s)?|gestur\w*)\b/i.test(x)).join(' ').trim().slice(0, 400) : '';
 
         // ③ 결정적으로 조립 (모델이 두 사진을 같이 보지 않음)
         const areas = subject === 'person' ? ['hair', 'outfit', 'background', 'lighting'] : subject === 'animal' ? ['outfit', 'background', 'lighting'] : ['background', 'lighting'];
@@ -768,7 +771,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 : 'Change only what is listed above; do not reshape or replace the main subject and add nothing that is not listed.',
             person ? 'Photorealistic, natural skin microtexture, no beauty filter, no text or watermark.' : 'Photorealistic, no text or watermark.'
         ].join('\n');
-        console.log(`[REF_EDIT] ok subject=${subject} makeup=${makeupState} elements=${Object.keys(recipes).join(',')} keep=${keep.length} framing=${framing}${multiPanel ? '(multi)' : ''} panels=${framingRaw ? `${String(framingRaw.panel_count ?? '-')}/${String(framingRaw.layout ?? '-').slice(0, 40)}` : '-'} aspect=${outAspect || '-'} body=${body} pose=${poseRequest ? 'yes' : 'no'}`);
+        console.log(`[REF_EDIT] ok subject=${subject} makeup=${makeupState} elements=${Object.keys(recipes).join(',')} keep=${keep.length} framing=${framing}${multiPanel ? '(multi)' : ''} panels=${framingRaw ? `${String(framingRaw.panel_count ?? '-')}/${String(framingRaw.layout ?? '-').slice(0, 40)}` : '-'} aspect=${outAspect || '-'} client=${req.body.refLayout || '-'} body=${body} pose=${poseRequest ? 'yes' : 'no'}`);
         const unread = usable.filter(e => e !== 'custom' && !recipes[e]);   // pose는 사용자 문장으로 항상 채워짐
         res.json({ prompt, keep, subject, makeupState, elements: Object.keys(recipes), skipped, unread, custom: recipes.custom ? custom : '', missedCustom: missedCustom ? custom : '' });
     } catch (err) {

@@ -5025,7 +5025,33 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   const runBtn = document.getElementById('refedit-run');
   if (!panel || !toggle || !input || !runBtn) return;
   const imgs = { base: null, reference: null };
-  let refAspect = '';
+  let refAspect = '', refLayout = '';
+  // 분할·콜라주 사진은 칸 사이에 '한 색으로 곧게 뻗은 얇은 띠'가 있다. 그 띠가 가운데 영역에 있으면 여러 장짜리로 본다
+  function hasGutter(im) {
+    try {
+      const k = 200 / Math.max(im.naturalWidth, im.naturalHeight);
+      const w = Math.max(8, Math.round(im.naturalWidth * k)), h = Math.max(8, Math.round(im.naturalHeight * k));
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d'); g.drawImage(im, 0, 0, w, h);
+      const d = g.getImageData(0, 0, w, h).data;
+      const lum = (x, y) => { const i = (y * w + x) * 4; return d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; };
+      const flat = (n, len, at) => {   // 한 줄이 처음부터 끝까지 거의 한 색인지
+        let sum = 0, sq = 0; for (let j = 0; j < len; j++) { const v = at(n, j); sum += v; sq += v * v; }
+        const m = sum / len; return Math.sqrt(Math.max(0, sq / len - m * m)) < 5;
+      };
+      const scan = (size, len, at) => {
+        const u = Array.from({ length: size }, (_, n) => flat(n, len, at));
+        for (let n = Math.floor(size * 0.2); n < size * 0.8; n++) {
+          if (!u[n] || u[n - 1]) continue;
+          let e = n; while (e + 1 < size && u[e + 1]) e++;
+          if (e - n + 1 <= size * 0.05 && n - 2 >= 0 && e + 2 < size && !u[n - 2] && !u[e + 2]) return true;
+          n = e;
+        }
+        return false;
+      };
+      return scan(w, h, (x, y) => lum(x, y)) || scan(h, w, (y, x) => lum(x, y));
+    } catch { return false; }
+  }
   let target = 'base', busy = false;
   const statusBox = document.getElementById('img2prompt-status');
   const esc = (t) => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -5073,6 +5099,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
       const im = new Image(); im.src = data; await im.decode().catch(() => {});
       const r = im.naturalWidth / im.naturalHeight;
       refAspect = r ? ['1:1', '4:5', '3:4', '2:3', '9:16', '5:4', '4:3', '3:2', '16:9'].map(t => [t, t.split(':').reduce((a, b) => a / b)]).sort((x, y) => Math.abs(x[1] - r) - Math.abs(y[1] - r))[0][0] : '';
+      refLayout = r ? (hasGutter(im) ? 'multi' : 'single') : '';
     }
     const box = panel.querySelector(`.refedit-slot[data-slot="${slot}"]`);
     const img = box.querySelector('img'); img.src = data; img.hidden = false;
@@ -5119,7 +5146,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ base: imgs.base, reference: imgs.reference, elements: picked(), custom: customText(),
           framing: panel.querySelector('input[name="refedit-framing"]:checked')?.value || 'source',
-          body: panel.querySelector('input[name="refedit-body"]:checked')?.value || 'source', refAspect })
+          body: panel.querySelector('input[name="refedit-body"]:checked')?.value || 'source', refAspect, refLayout })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || '사진 분석에 실패했습니다.');

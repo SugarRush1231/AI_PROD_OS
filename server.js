@@ -754,7 +754,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             ...(person ? ['', 'BODY:',
                 body === 'reference'
                     ? `Adjust the body silhouette to: ${bodyText || 'the reference build'} Keep the source face, head size, skin tone and identity.`
-                    : 'Keep the source body proportions, shoulder width, neck and build. Fit clothing to the existing body without changing its shape.'] : []),
+                    : 'Keep the source body proportions, shoulder width, neck, bust size and build. Fit clothing to the existing body without changing its shape: a low or open neckline shows the source body as it is and never enlarges, lifts or reshapes the bust, waist or hips. Where the frame shows more of the body than the source photo does, continue the source build naturally instead of copying the reference body.'] : []),
             '',
             person
                 ? 'PRIORITY: ' + ['the source person\'s facial identity and anatomy', ...(poseRequest ? ['the user\'s requested pose', 'the reference camera framing, adapted to that pose', 'a single continuous photograph'] : []), poseRequest ? 'expression and lighting as set above' : 'expression, pose, framing and lighting as set above',

@@ -529,29 +529,33 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
     try {
         const { base, reference, elements } = req.body || {};
         if (!okImage(base) || !okImage(reference)) return res.status(400).json({ error: '기준 사진과 참고 사진(JPG·PNG·WEBP)이 모두 필요합니다.' });
-        // 기타: 사용자가 적은 대상(예: 화분, 강아지). 따옴표·제어문자 제거, 40자까지
-        const custom = typeof req.body.custom === 'string' ? req.body.custom.replace(/[\u0000-\u001f"`\\{}<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) : '';
+        // 기타: 쉼표로 여러 개 적을 수 있음 (예: 서 있는 포즈, 창가의 화분). 따옴표·제어문자 제거, 100자까지
+        const customRaw = typeof req.body.custom === 'string' ? req.body.custom.replace(/[\u0000-\u001f"`\\{}<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+        const wantsCustom = Array.isArray(elements) && elements.includes('custom') && !!customRaw;
+        // 항목마다 따로 분류: 포즈 / 레이아웃(분할 요청) / 가져올 물건
+        const items = wantsCustom ? customRaw.split(/\s*(?:[,，、;/]|\s그리고\s|\sand\s)\s*/).map(x => x.trim()).filter(Boolean).slice(0, 6) : [];
+        const poseItems = items.filter(x => POSE_RX.test(x));
+        const layoutItems = items.filter(x => !POSE_RX.test(x) && COLLAGE_RX.test(x));
+        const custom = items.filter(x => !POSE_RX.test(x) && !COLLAGE_RX.test(x)).join(', ');   // 가져올 물건만
+        const poseRequest = poseItems.join(', ');           // 우선순위 1: 사용자가 직접 적은 포즈
+        const collageRequest = layoutItems.join(', ');      // 분할 사진은 명시적으로 요청했을 때만
         const picked = (Array.isArray(elements) ? elements : []).filter(e => REF_ELEMENTS[e] || (e === 'custom' && custom));
-        if (!picked.length) return res.status(400).json({ error: '가져올 요소를 하나 이상 골라 주세요.' });
+        if (!picked.length && !poseRequest) return res.status(400).json({ error: wantsCustom ? '레이아웃 말고 가져올 요소를 하나 이상 골라 주세요.' : '가져올 요소를 하나 이상 골라 주세요.' });
         // 구도·체형: 기본은 기준 사진 그대로
         const framing = req.body.framing === 'reference' ? 'reference' : 'source';
         const body = req.body.body === 'reference' ? 'reference' : 'source';
         const refAspect = typeof req.body.refAspect === 'string' && /^\d{1,2}:\d{1,2}$/.test(req.body.refAspect) ? req.body.refAspect : '';
-        const poseRequest = picked.includes('custom') && POSE_RX.test(custom) ? custom : '';      // 우선순위 1: 사용자가 직접 적은 포즈
-        const collageRequest = picked.includes('custom') && COLLAGE_RX.test(custom);              // 분할 사진은 명시적으로 요청했을 때만
-        // '4분할로' 같은 레이아웃 요청은 추가할 물건이 아님 → 기타 추출에서 뺌
-        if (collageRequest && !poseRequest) { picked.splice(picked.indexOf('custom'), 1); if (!picked.length) return res.status(400).json({ error: '레이아웃 말고 가져올 요소를 하나 이상 골라 주세요.' }); }
 
         // ① 참고 사진: 고른 요소의 레시피만 (얼굴 생김새는 절대 쓰지 않음)
         // 한 번에 너무 많이 물으면 모델이 일부만 답함(메이크업만 오고 헤어·의상 누락) → 메이크업 따로, 나머지 따로, 빠진 건 한 번 더
-        const refSystemFor = (sel, wantFraming, wantBody) => { const keys = sel.filter(e => e !== 'makeup'); return [
+        const refSystemFor = (sel, wantFraming, wantBody, wantPose) => { const keys = sel.filter(e => e !== 'makeup'); return [
             'You extract transferable style recipes from a reference photo. You must NOT describe the identity of any person:',
             picked.includes('features')
                 ? 'no name, identity, age, ethnicity, skin, face outline. Eye, eyelid, eyebrow, nose and lip SHAPES may be described ONLY inside the "features" recipe; every other recipe must not mention them.'
                 : 'no face shape, eye shape, eyelids, nose, lips anatomy, skin features, age or ethnicity. Only what can be applied to someone else.',
             'Separate makeup effects from natural features, and garment shape from the wearer body.',
             'Return ONLY JSON with ALL of these keys (never skip one): ' + [...keys.map(e => ['hair', 'outfit'].includes(e) ? `"${e}": object (below)` : `"${e}": string`), ...(sel.includes('makeup') ? ['"makeup": object (below)'] : []),
-                ...(wantFraming ? ['"framing": object (below)'] : []), ...(wantBody ? ['"body": string'] : [])].join(', '),
+                ...(wantFraming ? ['"framing": object (below)'] : []), ...(wantBody ? ['"body": string'] : []), ...(wantPose ? ['"pose": string'] : [])].join(', '),
             ...(() => {
                 const other = { background: 'the background or setting (its color, darkness or objects)', hair: 'the hairstyle', outfit: 'the clothing', makeup: 'the makeup', lighting: 'the light direction', color: 'the overall color grading' };
                 const off = Object.keys(other).filter(k => !picked.includes(k)).map(k => other[k]);
@@ -572,10 +576,11 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 `  If the image contains several photos or poses, choose exactly ONE panel${poseRequest ? ` that best matches this requested pose: "${poseRequest}"` : ' that shows the subject most completely'} and describe only that panel. Never merge or list several framings.`
             ] : []),
             ...(wantBody ? ['- body: overall build and silhouette only (shoulder width relative to the head, waist, overall slim / average / broad build, posture). 1-2 sentences. Never describe chest or breasts.'] : []),
-            ...(sel.includes('custom') && poseRequest ? [
-                `- custom: the user requests this POSE for the subject (written by the user, may be Korean): "${custom}".`,
+            ...(wantPose ? [
+                `- pose: the user requests this POSE for the subject (written by the user, may be Korean): "${poseRequest}".`,
                 '  Write it as a precise English pose instruction for ONE person: body orientation, stance and weight, arms and hands, legs, head direction. If the reference photo shows a matching pose, follow it; otherwise write the requested pose naturally. Never describe the reference person face or identity, and never add a second person.'
-            ] : sel.includes('custom') ? [
+            ] : []),
+            ...(sel.includes('custom') ? [
                 `- custom: the user wants to take this from the reference photo (written by the user, may be Korean): "${custom}".`,
                 '  Find that thing in the reference photo and describe it in English so it can be added to another photo: what it is, size relative to the frame, colors, materials/fur/markings, shape, pose or angle. If the user also wrote where to put it (e.g. "왼쪽에" = on the left), end with "Place it: <position in English>".',
                 '  If it is a person, describe only clothing, pose and general look (no face or identity).',
@@ -603,10 +608,11 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
 
         const others = picked.filter(e => e !== 'makeup');
         const wantF = framing === 'reference', wantB = body === 'reference';
-        const ask = (sel, f, b) => groqVisionJSON(refSystemFor(sel, f, b), reference, 'Extract only the requested recipes as JSON.');
+        const wantP = !!poseRequest;
+        const ask = (sel, f, b, p) => groqVisionJSON(refSystemFor(sel, f, b, p), reference, 'Extract only the requested recipes as JSON.');
         const [mkJ, otJ, baseJ] = await Promise.all([
             picked.includes('makeup') ? ask(['makeup'], false, false).catch(() => ({})) : {},
-            (others.length || wantF || wantB) ? ask(others, wantF, wantB).catch(() => ({})) : {},
+            (others.length || wantF || wantB || wantP) ? ask(others, wantF, wantB, wantP).catch(() => ({})) : {},
             groqVisionJSON(baseSystem, base, 'List what must be preserved as JSON.')
         ]);
         // 객체로 답해도 글로 펴서 받음 ({"color": "...", "length": "..."} → "color ...; length ...")
@@ -616,10 +622,10 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         let framingRaw = otJ.framing && typeof otJ.framing === 'object' ? { ...otJ.framing } : null;   // layout·panel_aspect 판단용 원본
         const structured = { hair: HAIR_PARTS, outfit: OUTFIT_PARTS, framing: FRAMING_PARTS.filter(([k]) => FRAMING_SHOW.includes(k)) };
         const toText = (k, v) => structured[k] ? partLines(v, structured[k]).join('\n') : flat(v);
-        for (const k of [...others, 'framing', 'body']) refJ[k] = toText(k, refJ[k]);
-        const missing = [...others.filter(e => !refJ[e]), ...(wantF && !refJ.framing ? ['framing'] : []), ...(wantB && !refJ.body ? ['body'] : [])];
+        for (const k of [...others, 'framing', 'body', 'pose']) refJ[k] = toText(k, refJ[k]);
+        const missing = [...others.filter(e => !refJ[e]), ...(wantF && !refJ.framing ? ['framing'] : []), ...(wantB && !refJ.body ? ['body'] : []), ...(wantP && !refJ.pose ? ['pose'] : [])];
         if (missing.length) {   // 빠진 것만 한 번 더
-            const again = await ask(missing.filter(e => e !== 'framing' && e !== 'body'), missing.includes('framing'), missing.includes('body')).catch(() => ({}));
+            const again = await ask(missing.filter(e => !['framing', 'body', 'pose'].includes(e)), missing.includes('framing'), missing.includes('body'), missing.includes('pose')).catch(() => ({}));
             for (const k of missing) if (toText(k, again[k])) refJ[k] = toText(k, again[k]);
             if (missing.includes('framing') && again.framing && typeof again.framing === 'object') framingRaw = { ...(framingRaw || {}), ...again.framing };
         }
@@ -646,7 +652,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
         const skipped = picked.filter(e => FITS[e] && !FITS[e].includes(subject));
         const usable = picked.filter(e => !skipped.includes(e));
         const SUBJ_KO = { person: '사람', animal: '동물', object: '물건', scene: '풍경' };
-        if (!usable.length) {
+        if (!usable.length && !poseRequest) {
             return res.status(422).json({ error: `기준 사진이 ${SUBJ_KO[subject]} 사진이라 고른 요소를 적용할 수 없어요. 배경·조명·색감·기타는 쓸 수 있어요.`, subject, skipped });
         }
         const recipes = {};
@@ -654,12 +660,14 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             if (e === 'makeup') { const ml = makeupLines(refJ.makeup); if (ml.length) recipes.makeup = ml; continue; }
             if (typeof refJ[e] === 'string' && refJ[e].trim()) recipes[e] = refJ[e].trim().slice(0, 1100);
         }
-        if (usable.includes('custom') && !recipes.custom && Object.keys(recipes).length === 0) {
+        if (usable.includes('custom') && !recipes.custom && Object.keys(recipes).length === 0 && !poseRequest) {
             const c = custom.slice(-1).charCodeAt(0) - 0xac00;
             const eul = c >= 0 && c <= 11171 ? (c % 28 ? '을' : '를') : '을(를)';
             return res.status(422).json({ error: `참고 사진에서 '${custom}'${eul} 찾지 못했어요.` });
         }
         const missedCustom = usable.includes('custom') && !recipes.custom;
+        // 포즈: 참고 사진에서 못 읽었으면 사용자가 적은 말 그대로라도 넣음
+        if (poseRequest) recipes.pose = (refJ.pose || `The subject is ${poseRequest} (requested by the user).`).slice(0, 700);
         if (!Object.keys(recipes).length) throw Object.assign(new Error('참고 사진에서 고른 요소를 읽지 못했습니다.'), { status: 502 });
         const framingText = framing === 'reference' && typeof refJ.framing === 'string' ? refJ.framing.trim().slice(0, 900) : '';
         // 참고 사진이 여러 장 묶음이면 전체 비율(콜라주 비율)이 아니라 고른 한 칸의 비율을 씀
@@ -703,8 +711,8 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
                 'Reproduce colors, coverage, pigment opacity, placement, blending and finish. Allow realistic changes achievable with real makeup (even complexion, covered blemishes and redness) while keeping skin texture, pores and moles visible. Do not confuse anatomical preservation with keeping the bare-faced look.',
                 'Place eyeshadow, eyeliner and lipstick on the source\'s own eyelids, eye shape and lip outline: no new creases, no eye enlargement, no overlining.');
         }
-        if (recipes.custom && poseRequest) change.push('', 'POSE (user request, highest priority):', `${recipes.custom.replace(/[.\s]*$/, '.')} This replaces the source pose. Keep the same single person, face and identity.`);
-        else if (recipes.custom) change.push('', 'ADD:', `${recipes.custom.replace(/[.\s]*$/, '.')} Blend it naturally with the photo's perspective, scale and lighting.`);
+        if (recipes.pose) change.push('', 'POSE (user request, highest priority):', `${recipes.pose.replace(/[.\s]*$/, '.')} This replaces the source pose. Keep the same single person, face and identity.`);
+        if (recipes.custom) change.push('', 'ADD:', `${recipes.custom.replace(/[.\s]*$/, '.')} Blend it naturally with the photo's perspective, scale and lighting.`);
         const prompt = [
             ...head,
             '',
@@ -727,7 +735,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             '',
             'OUTPUT:',
             collageRequest
-                ? `Follow the user's layout request: "${custom}".`
+                ? `Follow the user's layout request: "${collageRequest}".`
                 : 'One single continuous photograph: one scene, one moment, one camera viewpoint, the subject appearing once. No split screen, collage, grid, panels, borders, frames within the image or multiple copies of the subject.',
             ...(person ? ['', 'BODY:',
                 body === 'reference'
@@ -742,7 +750,7 @@ app.post('/api/reference-edit-prompt', ensureAuthenticated, textAiLimiter, gener
             person ? 'Photorealistic, natural skin microtexture, no beauty filter, no text or watermark.' : 'Photorealistic, no text or watermark.'
         ].join('\n');
         console.log(`[REF_EDIT] ok subject=${subject} makeup=${makeupState} elements=${Object.keys(recipes).join(',')} keep=${keep.length} framing=${framing}${multiPanel ? '(multi)' : ''} body=${body} pose=${poseRequest ? 'yes' : 'no'}`);
-        const unread = usable.filter(e => e !== 'custom' && !recipes[e]);
+        const unread = usable.filter(e => e !== 'custom' && !recipes[e]);   // pose는 사용자 문장으로 항상 채워짐
         res.json({ prompt, keep, subject, makeupState, elements: Object.keys(recipes), skipped, unread, custom: recipes.custom ? custom : '', missedCustom: missedCustom ? custom : '' });
     } catch (err) {
         console.error('[REF_EDIT_FAIL]', err.message);

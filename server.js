@@ -114,7 +114,11 @@ app.use(helmet({
 
 // 2. 세션 및 인증 미들웨어
 const cookieOptions = { secure: production, httpOnly: true, sameSite: 'lax', path: '/' };
-app.use(session({
+// 정적 파일(아이콘·이미지·JS·CSS·HTML 껍데기)은 로그인 세션이 필요 없음.
+// 세션을 거치면 파일 하나마다 DB에서 세션을 읽고 갱신해서, 첫 화면의 파일 20여 개가 DB 앞에 줄을 서며 4~5초씩 걸렸음
+const NO_SESSION_RX = /^\/(?:(?:ico|img|assets|supertonic)\/.*|(?:script|prompt-rules|prompt-catalog|lighting-lab|app-view)\.js|(?:style|unslop|app-view)\.css|app\.webmanifest|favicon\.ico|\.well-known\/.*|index\.html|workflow_web\.html|app)?$/;
+const skipForStatic = (mw) => (req, res, next) => (req.method === 'GET' || req.method === 'HEAD') && NO_SESSION_RX.test(req.path) ? next() : mw(req, res, next);
+app.use(skipForStatic(session({
     name: SESSION_COOKIE,
     secret: sessionSecret,
     store: new PostgresSessionStore(pool),
@@ -122,9 +126,9 @@ app.use(session({
     saveUninitialized: false,
     proxy: production,   // HTTPS는 Cloudflare·Koyeb 앞단에서 끝남 → X-Forwarded-Proto로 판단해야 Secure 쿠키가 나감
     cookie: { ...cookieOptions, maxAge: SESSION_MS }
-}));
+})));
 app.use(passport.initialize());
-app.use(passport.session());
+app.use(skipForStatic(passport.session()));
 
 // 3. 로깅: 모든 HTTP 요청 추적
 morgan.token('url', req => req.originalUrl.split('?')[0]);
@@ -290,14 +294,17 @@ const staticOptions = {
     lastModified: false,
     setHeaders: (res, filePath) => {
         if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-store, max-age=0');
-        else if (/\.(js|css)$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache');   // 버전 주소 + 항상 재검증
+        else if (res.req && res.req.query && res.req.query.v) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');   // ?v=배포시각 주소는 내용이 안 바뀜
+        else if (/\.(js|css)$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
+        else res.setHeader('Cache-Control', 'public, max-age=86400');   // 아이콘·예시 사진: 하루 동안 다시 안 받음
     }
 };
 for (const dir of ['assets', 'ico', 'img', 'supertonic']) {
     app.use(`/${dir}`, express.static(path.join(__dirname, dir), staticOptions));
 }
 app.get(['/script.js', '/prompt-rules.js', '/prompt-catalog.js', '/lighting-lab.js', '/style.css', '/unslop.css', '/app-view.js', '/app-view.css'], (req, res, next) => {
-    res.set('Cache-Control', 'no-cache');
+    // ?v=배포시각 이 붙은 주소는 배포마다 바뀌므로 1년 캐시해도 안전, 버전 없는 주소는 매번 확인
+    res.set('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache');
     res.sendFile(path.join(__dirname, path.basename(req.path)), { etag: false, lastModified: false }, error => {
         if (error) next(error);
     });

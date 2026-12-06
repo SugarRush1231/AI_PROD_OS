@@ -5221,8 +5221,10 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
         const [got, all] = Object.values(files).reduce((a, [l, t]) => [a[0] + l, a[1] + t], [0, 0]);
         paint('busy', `모델 받는 중 (처음 한 번만) · ${(got / 1048576).toFixed(0)} / ${(all / 1048576).toFixed(0)}MB`);
       };
-      const make = (device) => T.pipeline('background-removal', MODEL, { dtype: 'fp16', device, progress_callback });
-      if (navigator.gpu) { try { return await make('webgpu'); } catch (e) { console.warn('[BGCUT] WebGPU 실패, WASM으로', e); } }
+      const make = async (device) => { const seg = await T.pipeline('background-removal', MODEL, { dtype: 'fp16', device, progress_callback }); seg.backend = device; return seg; };
+      // 폰의 WebGPU는 기기마다 계산이 부정확해 결과가 깨질 수 있음 → 폰은 검증된 CPU(WASM) 경로만 씀
+      const mobile = navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+      if (navigator.gpu && !mobile) { try { return await make('webgpu'); } catch (e) { console.warn('[BGCUT] WebGPU 실패, WASM으로', e); } }
       return make('wasm');
     })();
     segmenterPromise.catch(() => { segmenterPromise = null; });
@@ -5250,6 +5252,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
       resultPane.classList.add('has-cutout');
       save.href = url; save.download = (file.name.replace(/\.[^.]+$/, '') || 'image') + '-nobg.png';
       save.hidden = false; again.hidden = false;
+      console.info('[BGCUT] backend', seg.backend);
       paint('done', '완료 · 바둑판 무늬가 투명한 부분이에요');
       addLog('배경 지우기 완료 (브라우저 처리)', 'success');
     } catch (err) {

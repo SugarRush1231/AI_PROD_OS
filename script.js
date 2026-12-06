@@ -5214,12 +5214,15 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     if (segmenterPromise) return segmenterPromise;
     segmenterPromise = (async () => {
       const T = await import(TRANSFORMERS_URL);
+      // 저장된 모델이 있으면 '받는 중'이 아니라 '불러오는 중' (캐시에서 읽어도 진행 이벤트가 똑같이 와서 다시 받는 것처럼 보였음)
+      const cached = await (async () => { try { const c = await caches.open(T.env.cacheKey || 'transformers-cache'); return (await c.keys()).some(r => r.url.includes('ormbg')); } catch { return false; } })();
+      try { navigator.storage?.persist?.(); } catch {}   // 폰이 공간 부족할 때 모델 캐시를 지우지 않게 요청
       const files = {};
       const progress_callback = (p) => {
         if (p.status !== 'progress' || !p.total) return;
         files[p.file] = [p.loaded, p.total];
         const [got, all] = Object.values(files).reduce((a, [l, t]) => [a[0] + l, a[1] + t], [0, 0]);
-        paint('busy', `모델 받는 중 (처음 한 번만) · ${(got / 1048576).toFixed(0)} / ${(all / 1048576).toFixed(0)}MB`);
+        paint('busy', cached ? '저장된 모델 불러오는 중…' : `모델 받는 중 (처음 한 번만) · ${(got / 1048576).toFixed(0)} / ${(all / 1048576).toFixed(0)}MB`);
       };
       const make = async (device) => { const seg = await T.pipeline('background-removal', MODEL, { dtype: 'fp16', device, progress_callback }); seg.backend = device; return seg; };
       // 폰의 WebGPU는 기기마다 계산이 부정확해 결과가 깨질 수 있음 → 폰은 검증된 CPU(WASM) 경로만 씀

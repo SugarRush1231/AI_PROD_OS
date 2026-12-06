@@ -15,6 +15,7 @@ const { Transform } = require('node:stream');
 const { SESSION_MS, SESSION_COOKIE, PostgresSessionStore, minimalGoogleProfile, publicProfile,
     isGoogleOwner, csrfToken, requireCsrf, quota } = require('./access-control');
 const passport = require('passport');
+const nativeAuth = require('./native-auth');
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const { canUseSpicy, spicyImageRouter } = require('./spicy-image');
 const { archiveSource, initMediaDb, mediaLibrary } = require('./media-library');
@@ -138,15 +139,35 @@ app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
 // --- [AUTH ROUTES] ---
 app.get('/auth/google', (req, res, next) => {
     req.session.appLogin = req.query.view === 'app';
+    // 네이티브 앱: 앱이 만든 challenge를 세션에 묶어 둠 (콜백에서 일회용 코드 발급)
+    if (nativeAuth.isNativeChallenge(req.query.native_challenge)) req.session.nativeChallenge = req.query.native_challenge;
+    else delete req.session.nativeChallenge;
     passport.authenticate('google', { scope: ['profile', 'email'], callbackURL: googleCallbackFor(req) })(req, res, next);
 });
 
 app.get('/auth/google/callback', (req, res, next) => {
     const entry = req.session.appLogin ? '/app' : '/';
     delete req.session.appLogin;
+    const nativeChallenge = req.session.nativeChallenge;
+    delete req.session.nativeChallenge;
+    if (nativeChallenge) {
+        // 브라우저 세션에는 로그인하지 않고, 앱이 교환할 일회용 코드만 돌려줌
+        return passport.authenticate('google', { callbackURL: googleCallbackFor(req), session: false }, (err, user) => {
+            if (err || !user) return res.redirect('/app/native-login?error=1');
+            res.redirect(`/app/native-login?code=${encodeURIComponent(nativeAuth.issueCode(user, nativeChallenge))}`);
+        })(req, res, next);
+    }
     passport.authenticate('google', {
         callbackURL: googleCallbackFor(req), successRedirect: entry, failureRedirect: entry
     })(req, res, next);
+});
+
+// 앱 링크가 가로채지 못했을 때만 브라우저에 보이는 안내 페이지 (보통은 앱이 이 주소를 바로 엶)
+app.get('/app/native-login', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const code = typeof req.query.code === 'string' && /^[A-Za-z0-9_-]{43}$/.test(req.query.code) ? req.query.code : '';
+    if (!code) return res.status(400).type('text/plain; charset=utf-8').send('로그인하지 못했어요. 앱에서 다시 시도해 주세요.');
+    res.type('html').send(nativeAuth.fallbackPage(code));
 });
 
 app.post('/logout', ensureAuthenticated, requireCsrf, (req, res, next) => {
@@ -222,6 +243,19 @@ app.get('/api/me', generalApiLimiter, (req, res) => {
 // 응답 속도 측정용: DB·외부 서비스를 거치지 않고 바로 응답 (화면의 API LATENCY)
 const pingLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, keyGenerator: clientKey, standardHeaders: 'draft-7', legacyHeaders: false });
 app.get('/api/ping', pingLimiter, (req, res) => { res.set('Cache-Control', 'no-store'); res.sendStatus(204); });
+
+// 앱이 일회용 코드 + verifier를 보내면 앱의 쿠키 저장소에 세션을 만들어 줌
+const nativeExchangeLimiter = rateLimit({ windowMs: 60 * 1000, max: 10, keyGenerator: clientKey, standardHeaders: 'draft-7', legacyHeaders: false });
+app.post('/api/native/exchange', nativeExchangeLimiter, express.json({ limit: '2kb' }), (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    const user = nativeAuth.redeemCode(req.body?.code, req.body?.verifier);
+    if (!user) return res.status(401).json({ error: '로그인 코드가 만료됐어요. 다시 로그인해 주세요.' });
+    req.logIn(user, (err) => {
+        if (err) return next(err);
+        res.json({ user: publicProfile(req.user), canUsePaid: canUsePaid(req), canUseSpicy: canUseSpicy(req), csrfToken: csrfToken(req) });
+    });
+});
+
 
 // 4. 교차 출처 및 파싱 제한
 const corsOptions = {

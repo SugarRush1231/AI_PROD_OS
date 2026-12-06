@@ -1,7 +1,7 @@
 const session = require('express-session');
 const { createHmac, timingSafeEqual } = require('node:crypto');
 
-const SESSION_MS = 24 * 60 * 60 * 1000;
+const SESSION_MS = 7 * 24 * 60 * 60 * 1000;   // 마지막 사용 후 7일 (server.js의 rolling과 함께)
 const SESSION_COOKIE = 'ai-prod.sid';
 
 class PostgresSessionStore extends session.Store {

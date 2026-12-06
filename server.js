@@ -124,7 +124,7 @@ app.use(skipForStatic(session({
     store: new PostgresSessionStore(pool),
     resave: false,
     saveUninitialized: false,
-    rolling: true,   // 쓰는 동안은 만료 시간을 계속 연장 (로그인 후 24시간이 지나면 쓰던 중에도 풀리던 문제)
+    rolling: true,   // 쓰는 동안은 만료 시간을 계속 연장 (로그인한 순간부터 세서 쓰던 중에도 풀리던 문제)
     proxy: production,   // HTTPS는 Cloudflare·Koyeb 앞단에서 끝남 → X-Forwarded-Proto로 판단해야 Secure 쿠키가 나감
     cookie: { ...cookieOptions, maxAge: SESSION_MS }
 })));

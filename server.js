@@ -266,7 +266,10 @@ const corsOptions = {
 };
 app.use(cors(corsOptions));
 const accountApiQuota = quota(pool, 'api', 1, 120);
-const generationQuota = quota(pool, 'generation', 1440, 60);
+const generationQuotaAll = quota(pool, 'generation', 1440, 60);
+// 관리자(소유자 구글 계정)는 하루 생성 횟수 제한 없음: 비용은 SpicyAPI 키 지출 한도·Kie 충전 크레딧이 따로 막음.
+// 1분 120번(accountApiQuota) 제한은 관리자도 그대로 (앱이 잘못 반복 요청하는 경우 대비)
+const generationQuota = (req, res, next) => isGoogleOwner(req) ? next() : generationQuotaAll(req, res, next);
 app.use('/api', apiLimiter, (req, res, next) => {
     if (req.user) return accountApiQuota(req, res, next);
     next();

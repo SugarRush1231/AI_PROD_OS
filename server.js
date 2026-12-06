@@ -1318,7 +1318,7 @@ app.post('/api/generate-image', ensureAuthenticated, strictAiLimiter, generation
         const [width, height] = sizeMap[aspect_ratio] || [1024, 1024];
         const seed = Math.floor(Math.random() * 1e9);
         const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(String(prompt).slice(0, 1500))}`
-            + `?width=${width}&height=${height}&seed=${seed}&model=flux&nologo=true`;
+            + `?width=${width}&height=${height}&seed=${seed}&model=flux&nologo=true&private=true`;   // private: Pollinations 공개 피드에 안 올라가게;
 
         reply(200, { data: { url, provider: 'pollinations', fallbackReason,
             archiveToken: archiveSource(req.user, 'image', url) } });

@@ -5180,6 +5180,8 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
 
 // ===== 배경 지우기 (독립 칸): 내 브라우저에서 처리, 서버·유료 API 안 씀 =====
 // 모델: onnx-community/ormbg-ONNX (Apache-2.0, 사람·동물·물건 모두). 처음 한 번 약 84MB 받고 이후엔 브라우저 캐시.
+// 꾹 눌러 고르기: Xenova/slimsam-77-uniform (SlimSAM, Apache-2.0, 약 14MB) — 갤럭시 갤러리처럼 누른 물체만 남김.
+//   사진을 고르면 미리 분석해 두고, 꾹 누르면(0.45초) 그 물체만, 짧게 누르면 고른 것에 더함
 (() => {
   const section = document.getElementById('bg-remover');
   const drop = document.getElementById('bgr-drop');
@@ -5195,7 +5197,13 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
 
   const TRANSFORMERS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
   const MODEL = 'onnx-community/ormbg-ONNX';
-  let segmenterPromise = null, busy = false;
+  let busy = false;
+  const SAM_MODEL = 'Xenova/slimsam-77-uniform';
+  let sam = null, samSeq = 0, points = [], baseName = 'image', loaded = false;
+  const copyBtn = document.getElementById('bgr-copy');
+  const overlay = document.createElement('canvas');
+  overlay.className = 'bgr-overlay'; overlay.setAttribute('aria-hidden', 'true');
+  drop.append(overlay);
 
   const ICON = {
     busy: '<span class="i2p-spin" aria-hidden="true"></span>',
@@ -5209,65 +5217,266 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   };
   const toDataUrl = (blob) => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(blob); });
 
-  // 모델 받기: 실제로 받은 바이트로 표시 (추정치 아님)
-  function loadSegmenter() {
-    if (segmenterPromise) return segmenterPromise;
-    segmenterPromise = (async () => {
-      const T = await import(TRANSFORMERS_URL);
-      // 저장된 모델이 있으면 '받는 중'이 아니라 '불러오는 중' (캐시에서 읽어도 진행 이벤트가 똑같이 와서 다시 받는 것처럼 보였음)
-      const cached = await (async () => { try { const c = await caches.open(T.env.cacheKey || 'transformers-cache'); return (await c.keys()).some(r => r.url.includes('ormbg')); } catch { return false; } })();
-      try { navigator.storage?.persist?.(); } catch {}   // 폰이 공간 부족할 때 모델 캐시를 지우지 않게 요청
-      const files = {};
-      const progress_callback = (p) => {
-        if (p.status !== 'progress' || !p.total) return;
-        files[p.file] = [p.loaded, p.total];
-        const [got, all] = Object.values(files).reduce((a, [l, t]) => [a[0] + l, a[1] + t], [0, 0]);
-        paint('busy', cached ? '저장된 모델 불러오는 중…' : `모델 받는 중 (처음 한 번만) · ${(got / 1048576).toFixed(0)} / ${(all / 1048576).toFixed(0)}MB`);
-      };
-      const make = async (device) => { const seg = await T.pipeline('background-removal', MODEL, { dtype: 'fp16', device, progress_callback }); seg.backend = device; return seg; };
-      // 폰의 WebGPU는 기기마다 계산이 부정확해 결과가 깨질 수 있음 → 폰은 검증된 CPU(WASM) 경로만 씀
-      const mobile = navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-      if (navigator.gpu && !mobile) { try { return await make('webgpu'); } catch (e) { console.warn('[BGCUT] WebGPU 실패, WASM으로', e); } }
-      return make('wasm');
-    })();
-    segmenterPromise.catch(() => { segmenterPromise = null; });
-    return segmenterPromise;
+  // 자동 지우기도 별도 작업 공간(Web Worker)에서: 끝나면 워커를 닫아 메모리를 통째로 돌려받음
+  // (같은 탭에 모델 둘이 남아 있으면 탭이 죽는 것을 시험으로 확인)
+  const CUT_WORKER_SRC = `
+    self.onmessage = async (e) => {
+      const { src, mobile } = e.data;
+      let stage = 'load';
+      try {
+        const T = await import('${TRANSFORMERS_URL}');
+        const files = {};
+        const progress_callback = (p) => {
+          if (p.status !== 'progress' || !p.total) return;
+          files[p.file] = [p.loaded, p.total];
+          const [got, all] = Object.values(files).reduce((a, [l, t]) => [a[0] + l, a[1] + t], [0, 0]);
+          self.postMessage({ type: 'progress', got, all });
+        };
+        const make = (device) => T.pipeline('background-removal', '${MODEL}', { dtype: 'fp16', device, progress_callback });
+        let seg = null, backend = 'wasm';
+        // 폰의 WebGPU는 기기마다 계산이 부정확해 결과가 깨질 수 있음 → 폰은 검증된 CPU(WASM) 경로만 씀
+        if (self.navigator.gpu && !mobile) { try { seg = await make('webgpu'); backend = 'webgpu'; } catch (err) { console.warn('[BGCUT] WebGPU 실패, WASM으로', err); } }
+        if (!seg) seg = await make('wasm');
+        self.postMessage({ type: 'running' }); stage = 'run';
+        const result = await seg(src);
+        const out = Array.isArray(result) ? result[0] : result;
+        self.postMessage({ type: 'done', blob: await out.toBlob('image/png'), backend });
+      } catch (err) { self.postMessage({ type: 'error', error: String(err && err.message || err), download: stage === 'load' }); }
+    };`;
+
+  async function modelCached() {
+    try { const T = await import(TRANSFORMERS_URL); const c = await caches.open(T.env.cacheKey || 'transformers-cache'); return (await c.keys()).some(r => r.url.includes('ormbg')); }
+    catch { return false; }
+  }
+
+  async function autoCut(src) {
+    const cached = await modelCached();
+    try { navigator.storage?.persist?.(); } catch {}   // 폰이 공간 부족할 때 모델 캐시를 지우지 않게 요청
+    const mobile = navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    const w = new Worker(URL.createObjectURL(new Blob([CUT_WORKER_SRC], { type: 'text/javascript' })), { type: 'module' });
+    try {
+      return await new Promise((ok, no) => {
+        w.onmessage = (e) => {
+          const m = e.data;
+          if (m.type === 'progress') paint('busy', cached ? '저장된 모델 불러오는 중…' : `모델 받는 중 (처음 한 번만) · ${(m.got / 1048576).toFixed(0)} / ${(m.all / 1048576).toFixed(0)}MB`);
+          else if (m.type === 'running') paint('busy', '배경 지우는 중… 보통 몇 초, 그래픽 가속이 없으면 10~20초');
+          else if (m.type === 'done') { console.info('[BGCUT] backend', m.backend); ok(m.blob); }
+          else if (m.type === 'error') no(Object.assign(new Error(m.error), { download: m.download }));
+        };
+        w.onerror = (e) => no(new Error(e.message || 'worker error'));
+        w.postMessage({ src, mobile });
+      });
+    } finally { w.terminate(); }
   }
 
   async function run(file) {
     if (busy || !file) return;
     if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { alert('JPG·PNG·WEBP 사진만 넣을 수 있습니다.'); return; }
-    busy = true; drop.disabled = true;
+    busy = true; drop.setAttribute('aria-busy', 'true');
     try {
       const src = await toDataUrl(file);   // CSP가 blob: 이미지를 막으므로 data: 주소
-      original.src = src; original.hidden = false;
+      original.src = src; original.hidden = false; loaded = true; points = []; clearOverlay();
+      baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+      // 브라우저 메모리(WASM)는 모델 둘을 같이 못 들고 있어서(같이 올리면 탭이 죽음, 시험으로 확인)
+      // 자동 지우기 → 그 모델 내려놓기 → 꾹 눌러 고르기 분석 순서로 진행
+      await disposeSam();
       drop.querySelector('.bgr-empty').hidden = true;
       cutout.hidden = true; resultPane.classList.remove('has-cutout'); resultEmpty.hidden = false;
-      save.hidden = true; again.hidden = true;
+      save.hidden = true; again.hidden = true; if (copyBtn) copyBtn.hidden = true;
       paint('busy', '준비 중…');
-      const seg = await loadSegmenter();
-      paint('busy', '배경 지우는 중… 보통 몇 초, 그래픽 가속이 없으면 10~20초');
-      await new Promise(r => setTimeout(r, 30));   // 안내 문구가 먼저 그려지게
-      const result = await seg(src);
-      const out = Array.isArray(result) ? result[0] : result;
-      const url = await toDataUrl(await out.toBlob('image/png'));
-      cutout.src = url; cutout.hidden = false; resultEmpty.hidden = true;
-      resultPane.classList.add('has-cutout');
-      save.href = url; save.download = (file.name.replace(/\.[^.]+$/, '') || 'image') + '-nobg.png';
-      save.hidden = false; again.hidden = false;
-      console.info('[BGCUT] backend', seg.backend);
-      paint('done', '완료 · 바둑판 무늬가 투명한 부분이에요');
+      await showResult(await autoCut(src));
+      paint('busy', '주인공만 남겼어요 · 꾹 눌러 고르기 준비 중…');
+      prepareSam(src).then(() => { if (sam) paint('done', '주인공만 남겼어요 · 다른 부분을 원하면 왼쪽 사진을 꾹 누르세요'); });
       addLog('배경 지우기 완료 (브라우저 처리)', 'success');
     } catch (err) {
       console.error('[BGCUT]', err);
-      paint('error', segmenterPromise ? '배경을 지우지 못했어요. 다시 시도해 주세요' : '모델을 받지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요');
+      paint('error', err.download ? '모델을 받지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요' : '배경을 지우지 못했어요. 남길 부분을 꾹 눌러 골라 보세요');
       again.hidden = false;
+      if (loaded) prepareSam(original.src);   // 자동이 실패해도 꾹 눌러 고르기는 쓸 수 있게
     } finally {
-      busy = false; drop.disabled = false;
+      busy = false; drop.removeAttribute('aria-busy');
     }
   }
 
-  drop.addEventListener('click', () => fileInput.click());
+  async function showResult(blob) {
+    const url = await toDataUrl(blob);
+    cutout.src = url; cutout.hidden = false; resultEmpty.hidden = true;
+    resultPane.classList.add('has-cutout');
+    save.href = url; save.download = baseName + '-nobg.png';
+    save.hidden = false; again.hidden = false; if (copyBtn) copyBtn.hidden = !window.ClipboardItem;
+    cutout._blob = blob;
+  }
+
+  // ── 꾹 눌러 고르기 (SlimSAM) ──────────────────────────────────────────────
+  // 별도 작업 공간(Web Worker)에서 돌림: 브라우저 WASM 메모리는 한 번 커지면 줄지 않아서
+  // 자동 지우기 모델과 같은 공간에 올리면 탭이 죽음 (시험으로 확인). 워커는 끄면 메모리가 통째로 풀림
+  const SAM_WORKER_SRC = `
+    let T, model, processor, inputs, emb, W = 0, H = 0;
+    self.onmessage = async (e) => {
+      const { id, type } = e.data;
+      try {
+        if (!T) T = await import('${TRANSFORMERS_URL}');
+        if (!model) [model, processor] = await Promise.all([
+          T.SamModel.from_pretrained('${SAM_MODEL}', { dtype: 'q8', device: 'wasm' }),
+          T.AutoProcessor.from_pretrained('${SAM_MODEL}')]);
+        if (type === 'encode') {
+          const image = await T.RawImage.read(e.data.src);
+          W = image.width; H = image.height;
+          inputs = await processor(image); emb = await model.get_image_embeddings(inputs);
+          self.postMessage({ id, ok: true, W, H });
+        } else if (type === 'select') {
+          const pts = e.data.points, n = pts.length;
+          const [rh, rw] = inputs.reshaped_input_sizes[0];
+          const p = new Float32Array(n * 2); pts.forEach(([x, y], i) => { p[i * 2] = x * rw / W; p[i * 2 + 1] = y * rh / H; });
+          const out = await model({ ...emb,
+            input_points: new T.Tensor('float32', p, [1, 1, n, 2]),
+            input_labels: new T.Tensor('int64', new BigInt64Array(n).fill(1n), [1, 1, n]) });
+          const masks = (await processor.post_process_masks(out.pred_masks, inputs.original_sizes, inputs.reshaped_input_sizes))[0];
+          const iou = Array.from(out.iou_scores.data), plane = W * H;
+          const area = [0, 1, 2].map(k => { let c = 0; for (let i = k * plane; i < (k + 1) * plane; i++) if (masks.data[i]) c++; return c; });
+          // 후보 3개 중 믿을 만한 것 가운데 가장 큰 덩어리 (갤럭시처럼 '물체 전체'를 우선)
+          const best = Math.max(...iou);
+          const k = [0, 1, 2].filter(i => iou[i] >= Math.max(0.75, best - 0.1)).sort((a, b) => area[b] - area[a])[0] ?? iou.indexOf(best);
+          const mask = new Uint8Array(plane); for (let i = 0; i < plane; i++) mask[i] = masks.data[k * plane + i] ? 1 : 0;
+          self.postMessage({ id, ok: true, mask, W, H }, [mask.buffer]);
+        }
+      } catch (err) { self.postMessage({ id, ok: false, error: String(err && err.message || err) }); }
+    };`;
+  let samWorker = null, samCalls = new Map(), samNextId = 0;
+  function samCall(type, data = {}) {
+    if (!samWorker) {
+      samWorker = new Worker(URL.createObjectURL(new Blob([SAM_WORKER_SRC], { type: 'text/javascript' })), { type: 'module' });
+      samWorker.onmessage = (e) => { const c = samCalls.get(e.data.id); if (!c) return; samCalls.delete(e.data.id); e.data.ok ? c.ok(e.data) : c.no(new Error(e.data.error)); };
+      samWorker.onerror = (e) => { for (const c of samCalls.values()) c.no(new Error(e.message || 'worker error')); samCalls.clear(); samWorker = null; };
+    }
+    const id = ++samNextId;
+    return new Promise((ok, no) => { samCalls.set(id, { ok, no }); samWorker.postMessage({ id, type, ...data }); });
+  }
+
+  async function disposeSam() {
+    samSeq++; sam = null;
+    if (samWorker) { samWorker.terminate(); samWorker = null; for (const c of samCalls.values()) c.no(new Error('stopped')); samCalls.clear(); }
+  }
+
+  async function prepareSam(src) {
+    const seq = ++samSeq; sam = null;
+    try {
+      const r = await samCall('encode', { src });
+      if (seq !== samSeq) return;
+      sam = { W: r.W, H: r.H };
+    } catch (e) { console.warn('[BGCUT] SAM 준비 실패', e); }
+  }
+
+  // 화면 좌표 → 사진 좌표 (object-fit: contain)
+  function imageRect() {
+    const r = drop.getBoundingClientRect();
+    const iw = original.naturalWidth, ih = original.naturalHeight;
+    const s = Math.min(r.width / iw, r.height / ih);
+    return { r, s, x: r.left + (r.width - iw * s) / 2, y: r.top + (r.height - ih * s) / 2, w: iw * s, h: ih * s };
+  }
+  function toImage(ev) {
+    const g = imageRect();
+    const px = (ev.clientX - g.x) / g.s, py = (ev.clientY - g.y) / g.s;
+    if (px < 0 || py < 0 || px > original.naturalWidth || py > original.naturalHeight) return null;
+    return [px, py];
+  }
+
+  async function select(pt, fresh) {
+    if (!sam) { paint('busy', '사진 분석 중… 잠시 뒤 다시 꾹 누르세요'); return; }
+    if (fresh) points = []; else if (!points.length) return;
+    points.push(pt);
+    const { mask, W, H } = await samCall('select', { points });
+    const plane = W * H;
+
+    // 결과: 원본에 마스크를 투명도로
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'); g.drawImage(original, 0, 0, W, H);
+    const d = g.getImageData(0, 0, W, H);
+    for (let i = 0; i < plane; i++) d.data[i * 4 + 3] = mask[i] ? d.data[i * 4 + 3] : 0;
+    g.putImageData(d, 0, 0);
+    await showResult(await new Promise(r => c.toBlob(r, 'image/png')));
+    drawSelection(mask, W, H);
+    paint('done', '고른 부분만 남겼어요 · 짧게 누르면 더하고, 꾹 누르면 다시 골라요');
+  }
+
+  // 고른 부분: 바깥은 어둡게, 테두리를 따라 빛이 한 번 지나감
+  let glowFrame = 0;
+  function clearOverlay() { cancelAnimationFrame(glowFrame); const g = overlay.getContext('2d'); g.clearRect(0, 0, overlay.width, overlay.height); }
+  function drawSelection(mask, W, H) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const geo = imageRect();
+    overlay.width = Math.round(geo.r.width * dpr); overlay.height = Math.round(geo.r.height * dpr);
+    const ox = (geo.x - geo.r.left) * dpr, oy = (geo.y - geo.r.top) * dpr, ow = geo.w * dpr, oh = geo.h * dpr;
+    // 마스크·테두리를 화면 크기(최대 640)로 줄여서 계산
+    const sw = Math.max(1, Math.round(Math.min(640, ow))), sh = Math.max(1, Math.round(sw * H / W));
+    const m = new Uint8Array(sw * sh);
+    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) m[y * sw + x] = mask[Math.min(H - 1, Math.floor(y * H / sh)) * W + Math.min(W - 1, Math.floor(x * W / sw))] ? 1 : 0;
+    const maskC = document.createElement('canvas'); maskC.width = sw; maskC.height = sh;
+    const edgeC = document.createElement('canvas'); edgeC.width = sw; edgeC.height = sh;
+    const md = maskC.getContext('2d').createImageData(sw, sh), ed = edgeC.getContext('2d').createImageData(sw, sh);
+    const on = (x, y) => x >= 0 && y >= 0 && x < sw && y < sh && m[y * sw + x];
+    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+      const i = (y * sw + x) * 4, me = m[y * sw + x];
+      md.data[i + 3] = me ? 255 : 0;
+      if (me && (!on(x - 1, y) || !on(x + 1, y) || !on(x, y - 1) || !on(x, y + 1) || !on(x - 2, y) || !on(x + 2, y) || !on(x, y - 2) || !on(x, y + 2))) {
+        ed.data[i] = ed.data[i + 1] = ed.data[i + 2] = 255; ed.data[i + 3] = 255;
+      }
+    }
+    maskC.getContext('2d').putImageData(md, 0, 0); edgeC.getContext('2d').putImageData(ed, 0, 0);
+    const band = document.createElement('canvas'); band.width = sw; band.height = sh;
+    const bg = band.getContext('2d');
+    const g = overlay.getContext('2d');
+    const t0 = performance.now();
+    const frame = (now) => {
+      const p = Math.min(1, (now - t0) / 900);
+      g.clearRect(0, 0, overlay.width, overlay.height);
+      g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(ox, oy, ow, oh);
+      g.globalCompositeOperation = 'destination-out'; g.drawImage(maskC, ox, oy, ow, oh);
+      g.globalCompositeOperation = 'source-over';
+      g.globalAlpha = 0.55; g.drawImage(edgeC, ox, oy, ow, oh); g.globalAlpha = 1;
+      if (p < 1) {   // 위에서 아래로 지나가는 빛 띠 (테두리에만)
+        bg.clearRect(0, 0, sw, sh); bg.globalCompositeOperation = 'source-over'; bg.drawImage(edgeC, 0, 0);
+        const y = -0.35 * sh + 1.7 * sh * (1 - Math.pow(1 - p, 3));
+        const grad = bg.createLinearGradient(0, y - 0.35 * sh, 0, y + 0.35 * sh);
+        grad.addColorStop(0, 'rgba(255,255,255,0)'); grad.addColorStop(0.5, 'rgba(255,255,255,1)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
+        bg.globalCompositeOperation = 'source-in'; bg.fillStyle = grad; bg.fillRect(0, 0, sw, sh);
+        g.drawImage(band, ox, oy, ow, oh);
+        glowFrame = requestAnimationFrame(frame);
+      }
+    };
+    cancelAnimationFrame(glowFrame); glowFrame = requestAnimationFrame(frame);
+  }
+
+  // 왼쪽 사진: 사진이 없으면 고르기, 있으면 꾹(새로 고르기)·짧게(더하기)
+  let pressTimer = 0, pressStart = null, longFired = false;
+  drop.addEventListener('pointerdown', (e) => {
+    if (!loaded || busy && !sam) return;
+    pressStart = [e.clientX, e.clientY]; longFired = false;
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(() => {
+      const pt = toImage(e); if (!pt) return;
+      longFired = true; navigator.vibrate?.(15);
+      select(pt, true).catch(err => { console.error('[BGCUT] select', err); paint('error', '고르지 못했어요. 다른 곳을 눌러 보세요'); });
+    }, 450);
+  });
+  drop.addEventListener('pointermove', (e) => {
+    if (pressStart && Math.hypot(e.clientX - pressStart[0], e.clientY - pressStart[1]) > 10) clearTimeout(pressTimer);
+  });
+  const endPress = () => { clearTimeout(pressTimer); pressStart = null; };
+  drop.addEventListener('pointerup', endPress); drop.addEventListener('pointercancel', endPress); drop.addEventListener('pointerleave', endPress);
+  drop.addEventListener('contextmenu', (e) => { if (loaded) e.preventDefault(); });
+
+  drop.addEventListener('click', (e) => {
+    if (!loaded) { fileInput.click(); return; }
+    if (longFired) { longFired = false; return; }
+    const pt = toImage(e);
+    if (pt && points.length) select(pt, false).catch(err => console.error('[BGCUT] add', err));
+    else if (pt && !points.length) paint('done', '남길 부분을 꾹 누르세요 (0.5초)');
+  });
+  copyBtn?.addEventListener('click', async () => {
+    try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': cutout._blob })]); paint('done', '복사했어요 · 다른 곳에 붙여넣기 하세요'); }
+    catch { paint('error', '이 브라우저에서는 복사가 안 돼요. PNG 저장을 써 주세요'); }
+  });
   again.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; run(f); });
   cutout.addEventListener('click', () => openImageViewer(cutout.src));

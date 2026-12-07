@@ -280,6 +280,8 @@ html body.app-view .app-navigation a:focus-visible { outline-color: var(--accent
 .bgr-btn { height: 40px; padding: 0 16px !important; display: inline-flex !important; align-items: center; text-decoration: none; margin: 0 !important; }
 .bgr-btn[hidden] { display: none !important; }
 .bgr-pick { display: flex; align-items: center; gap: 8px; }
+#bgr-method[hidden] { display: none; }
+.bgr-drop.is-lasso { touch-action: none; cursor: crosshair; }
 .bgr-pick[hidden] { display: none; }
 .bgr-pick .bgr-btn { height: 32px; font-size: .8125rem; }
 @media (max-width: 700px) { .bgr-card { grid-template-columns: minmax(0,1fr); padding: 16px; } }

@@ -5275,7 +5275,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     busy = true; drop.setAttribute('aria-busy', 'true');
     try {
       const src = await toDataUrl(file);   // CSP가 blob: 이미지를 막으므로 data: 주소
-      original.src = src; original.hidden = false; loaded = true; points = []; clearOverlay(); setMode('add'); if (pickBar) pickBar.hidden = true;
+      original.src = src; original.hidden = false; loaded = true; points = []; lassoOps = []; clearOverlay(); setMode('add'); if (pickBar) pickBar.hidden = true; if (methodBar) methodBar.hidden = false;
       baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
       // 브라우저 메모리(WASM)는 모델 둘을 같이 못 들고 있어서(같이 올리면 탭이 죽음, 시험으로 확인)
       // 자동 지우기 → 그 모델 내려놓기 → 꾹 눌러 고르기 분석 순서로 진행
@@ -5286,7 +5286,8 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
       paint('busy', '준비 중…');
       await showResult(await autoCut(src));
       paint('busy', '주인공만 남겼어요 · 꾹 눌러 고르기 준비 중…');
-      prepareSam(src).then(() => { if (sam) paint('done', '주인공만 남겼어요 · 다른 부분을 원하면 왼쪽 사진을 꾹 누르세요'); });
+      prepareSam(src).then(() => { if (sam) paint('done', isLasso() ? '주인공만 남겼어요 · 다른 부분을 원하면 왼쪽 사진에서 대충 둘러 그리세요'
+        : '주인공만 남겼어요 · 다른 부분을 원하면 왼쪽 사진을 꾹 누르세요'); });
       addLog('배경 지우기 완료 (브라우저 처리)', 'success');
     } catch (err) {
       console.error('[BGCUT]', err);
@@ -5340,6 +5341,64 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
           const k = [0, 1, 2].filter(i => iou[i] >= Math.max(0.75, best - 0.1)).sort((a, b) => area[b] - area[a])[0] ?? iou.indexOf(best);
           const mask = new Uint8Array(plane); for (let i = 0; i < plane; i++) mask[i] = masks.data[k * plane + i] ? 1 : 0;
           self.postMessage({ id, ok: true, mask, W, H }, [mask.buffer]);
+        } else if (type === 'lasso') {
+          // 올가미: 선 안에 고르게 점을 찍어 후보 윤곽을 얻고, 거의 다(80%+) 선 안에 드는 것만 합침
+          // → 선 밖으로 번지는 벽·바닥은 빠지고 물체만 남음. 구멍 메우고 선 밖은 잘라냄 (앱과 같은 방식)
+          const poly = e.data.poly, n = poly.length;
+          const [rh, rw] = inputs.reshaped_input_sizes[0];
+          const g = 256 / 1024 * rw / W;   // 원본 픽셀 → 256 격자
+          const inP = new Uint8Array(65536); let area = 0, x0 = 256, y0 = 256, x1 = -1, y1 = -1;
+          for (let gy = 0; gy < 256; gy++) for (let gx = 0; gx < 256; gx++) {
+            const px = (gx + 0.5) / g, py = (gy + 0.5) / g; let inside = false;
+            for (let i = 0, j = n - 1; i < n; j = i++) {
+              const [xi, yi] = poly[i], [xj, yj] = poly[j];
+              if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) inside = !inside;
+            }
+            if (inside) { inP[gy * 256 + gx] = 1; area++; x0 = Math.min(x0, gx); x1 = Math.max(x1, gx); y0 = Math.min(y0, gy); y1 = Math.max(y1, gy); }
+          }
+          if (area < 4) { self.postMessage({ id, ok: true, alpha: null }); return; }
+          const step = Math.max(1, Math.floor(Math.sqrt(area / 10)));
+          let cand = []; for (let gy = y0; gy <= y1; gy += step) for (let gx = x0; gx <= x1; gx += step) if (inP[gy * 256 + gx]) cand.push([gx, gy]);
+          if (cand.length > 24) { const every = Math.ceil(cand.length / 24); cand = cand.filter((_, i) => i % every === 0); }
+          const best = new Float32Array(65536).fill(-Infinity), union = new Uint8Array(65536); let used = 0;
+          for (const [gx, gy] of cand) {
+            const out = await model({ ...emb,
+              input_points: new T.Tensor('float32', new Float32Array([(gx + 0.5) * 4, (gy + 0.5) * 4]), [1, 1, 1, 2]),
+              input_labels: new T.Tensor('int64', new BigInt64Array([1n]), [1, 1, 1]) });
+            const iou = out.iou_scores.data, m = out.pred_masks.data;
+            for (let k = 0; k < 3; k++) {
+              if (iou[k] < 0.7) continue;
+              let a = 0, ins = 0; for (let i = 0; i < 65536; i++) if (m[k * 65536 + i] > 0) { a++; if (inP[i]) ins++; }
+              if (!a || ins < 0.8 * a || a >= 0.85 * area) continue;
+              used++;
+              for (let i = 0; i < 65536; i++) { const v = m[k * 65536 + i]; if (v > best[i]) best[i] = v; if (v > 0) union[i] = 1; }
+            }
+          }
+          if (!used) { self.postMessage({ id, ok: true, alpha: null }); return; }
+          // 틈 메우기(한 칸 넓혔다 줄임) → 바깥과 안 이어진 구멍 채우기
+          const at = (a, x, y) => x >= 0 && y >= 0 && x < 256 && y < 256 && a[y * 256 + x];
+          const dil = new Uint8Array(65536), clo = new Uint8Array(65536);
+          for (let i = 0; i < 65536; i++) { const x = i % 256, y = i >> 8; dil[i] = union[i] || at(union, x - 1, y) || at(union, x + 1, y) || at(union, x, y - 1) || at(union, x, y + 1) ? 1 : 0; }
+          for (let i = 0; i < 65536; i++) { const x = i % 256, y = i >> 8;
+            clo[i] = dil[i] && (x === 0 || dil[i - 1]) && (x === 255 || dil[i + 1]) && (y === 0 || dil[i - 256]) && (y === 255 || dil[i + 256]) ? 1 : 0; }
+          const outside = new Uint8Array(65536), stack = [];
+          const push = (i) => { if (!clo[i] && !outside[i]) { outside[i] = 1; stack.push(i); } };
+          for (let i = 0; i < 256; i++) { push(i); push(65280 + i); push(i * 256); push(i * 256 + 255); }
+          while (stack.length) { const i = stack.pop(), x = i % 256, y = i >> 8;
+            if (x > 0) push(i - 1); if (x < 255) push(i + 1); if (y > 0) push(i - 256); if (y < 255) push(i + 256); }
+          const grid = new Float32Array(65536);
+          for (let i = 0; i < 65536; i++) grid[i] = !outside[i] && inP[i] ? Math.max(best[i], 1.5) : (isFinite(best[i]) ? Math.min(-2.5, Math.max(-6, best[i])) : -6);
+          // 256 격자 → 원본 크기, 부드러운 가장자리
+          const alpha = new Uint8Array(W * H);
+          for (let y = 0; y < H; y++) {
+            const fy = Math.min(255, Math.max(0, (y + 0.5) * g - 0.5)), ya = Math.floor(fy), yb = Math.min(ya + 1, 255), wy = fy - ya;
+            for (let x = 0; x < W; x++) {
+              const fx = Math.min(255, Math.max(0, (x + 0.5) * g - 0.5)), xa = Math.floor(fx), xb = Math.min(xa + 1, 255), wx = fx - xa;
+              const v = (grid[ya * 256 + xa] * (1 - wx) + grid[ya * 256 + xb] * wx) * (1 - wy) + (grid[yb * 256 + xa] * (1 - wx) + grid[yb * 256 + xb] * wx) * wy;
+              alpha[y * W + x] = Math.round(255 / (1 + Math.exp(-2 * v)));
+            }
+          }
+          self.postMessage({ id, ok: true, alpha, W, H }, [alpha.buffer]);
         }
       } catch (err) { self.postMessage({ id, ok: false, error: String(err && err.message || err) }); }
     };`;
@@ -5390,7 +5449,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   let selecting = false, lastMask = null;
 
   function clearPick() {
-    points = []; lastMask = null; setMode('add'); if (pickBar) pickBar.hidden = true; clearOverlay();
+    points = []; lassoOps = []; lastMask = null; setMode('add'); if (pickBar) pickBar.hidden = true; clearOverlay();
     cutout.hidden = true; cutout._blob = null; resultEmpty.hidden = false; resultPane.classList.remove('has-cutout');
     save.hidden = true; if (copyBtn) copyBtn.hidden = true;
   }
@@ -5418,23 +5477,95 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
 
   async function applySelect(msg) {
     const { mask, W, H } = await samCall('select', { points });
-    const plane = W * H;
+    const alpha = new Uint8Array(W * H); for (let i = 0; i < alpha.length; i++) alpha[i] = mask[i] ? 255 : 0;
+    await applyAlpha(alpha, W, H, msg);
+  }
 
-    // 결과: 원본에 마스크를 투명도로
+  // 결과: 원본에 투명도(0~255)를 입힘 + 고른 부분 표시
+  async function applyAlpha(alpha, W, H, msg) {
+    const plane = W * H;
     const c = document.createElement('canvas'); c.width = W; c.height = H;
     const g = c.getContext('2d'); g.drawImage(original, 0, 0, W, H);
     const d = g.getImageData(0, 0, W, H);
-    for (let i = 0; i < plane; i++) d.data[i * 4 + 3] = mask[i] ? d.data[i * 4 + 3] : 0;
+    for (let i = 0; i < plane; i++) d.data[i * 4 + 3] = Math.min(d.data[i * 4 + 3], alpha[i]);
     g.putImageData(d, 0, 0);
     await showResult(await new Promise(r => c.toBlob(r, 'image/png')));
+    const mask = new Uint8Array(plane); for (let i = 0; i < plane; i++) mask[i] = alpha[i] > 127 ? 1 : 0;
     lastMask = { mask, W, H };
     drawSelection(mask, W, H);
     if (pickBar) pickBar.hidden = false;
     paint('done', msg);
   }
 
+  // ── 올가미: 대충 둘러 그리면 그 안의 물체 경계를 알아서 찾음 ──────────────────
+  const methodBar = document.getElementById('bgr-method');
+  const isLasso = () => section.querySelector('input[name="bgr-method"]:checked')?.value === 'lasso';
+  let lassoOps = [];   // [{ alpha, add }] 순서대로
+  const trailC = document.createElement('canvas');
+  trailC.className = 'bgr-overlay'; trailC.setAttribute('aria-hidden', 'true'); drop.append(trailC);
+  let trail = null;
+  function drawTrail() {
+    const r = drop.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    trailC.width = Math.round(r.width * dpr); trailC.height = Math.round(r.height * dpr);
+    const g = trailC.getContext('2d'); g.clearRect(0, 0, trailC.width, trailC.height);
+    if (!trail || trail.length < 2) return;
+    g.lineJoin = g.lineCap = 'round';
+    const path = () => { g.beginPath(); trail.forEach(([x, y], i) => i ? g.lineTo((x - r.left) * dpr, (y - r.top) * dpr) : g.moveTo((x - r.left) * dpr, (y - r.top) * dpr)); };
+    path(); g.strokeStyle = 'rgba(0,0,0,.65)'; g.lineWidth = 5 * dpr; g.stroke();
+    path(); g.strokeStyle = '#e8a33d'; g.lineWidth = 2.5 * dpr; g.stroke();
+    const [ax, ay] = trail[0], [bx, by] = trail[trail.length - 1];   // 시작점으로 닫히는 점선
+    g.beginPath(); g.setLineDash([8 * dpr, 6 * dpr]); g.moveTo((bx - r.left) * dpr, (by - r.top) * dpr); g.lineTo((ax - r.left) * dpr, (ay - r.top) * dpr);
+    g.strokeStyle = 'rgba(232,163,61,.6)'; g.lineWidth = 1.5 * dpr; g.stroke(); g.setLineDash([]);
+  }
+  function composeLasso() {
+    const { W, H } = lassoOps[0]; const out = new Uint8Array(W * H);
+    for (const { alpha, add } of lassoOps) for (let i = 0; i < out.length; i++) out[i] = add ? Math.max(out[i], alpha[i]) : Math.round(out[i] * (255 - alpha[i]) / 255);
+    return { out, W, H };
+  }
+  async function runLasso(screenPts) {
+    if (!sam) { paint('busy', '사진 분석 중… 잠시 뒤 다시 둘러 주세요'); return; }
+    if (selecting) return;
+    const g = imageRect();
+    const poly = screenPts.map(([x, y]) => [(x - g.x) / g.s, (y - g.y) / g.s]);
+    const add = !(modeSub() && lassoOps.length);
+    selecting = true; paint('busy', add ? '둘러싼 물체 찾는 중…' : '빼는 중…');
+    try {
+      let r;
+      if (add) r = await samCall('lasso', { poly });
+      else {   // 빼기: 그린 선 안쪽을 그대로 지움 (삐져나온 조각은 물체가 아니라서 그대로가 정확)
+        const { W, H } = lassoOps[0], sx = W / original.naturalWidth, sy = H / original.naturalHeight;
+        const c = document.createElement('canvas'); c.width = W; c.height = H;
+        const g2 = c.getContext('2d'); g2.beginPath(); poly.forEach(([x, y], i) => i ? g2.lineTo(x * sx, y * sy) : g2.moveTo(x * sx, y * sy)); g2.closePath(); g2.fill();
+        const d = g2.getImageData(0, 0, W, H).data, alpha = new Uint8Array(W * H);
+        for (let i = 0; i < alpha.length; i++) alpha[i] = d[i * 4 + 3];
+        r = { alpha, W, H };
+      }
+      if (!r.alpha) { paint('error', '선 안에서 물체를 찾지 못했어요. 물체를 넉넉히 둘러 보세요'); return; }
+      lassoOps.push({ alpha: r.alpha, add, W: r.W, H: r.H });
+      const { out, W, H } = composeLasso();
+      await applyAlpha(out, W, H, add ? '둘러싼 물체만 남겼어요 · 더 두르면 더하고, 빼기로 두르면 빠져요' : '그린 부분을 뺐어요');
+    } finally { selecting = false; }
+  }
+  section.querySelectorAll('input[name="bgr-method"]').forEach(r => r.addEventListener('change', () => {
+    points = []; lassoOps = []; setMode('add'); if (pickBar) pickBar.hidden = true;
+    drop.classList.toggle('is-lasso', isLasso());
+    if (lastMask) clearOverlay();
+    if (sam) paint('done', isLasso() ? '남길 물체를 대충 둘러 그리세요' : '남길 부분을 꾹 누르세요 · 짧게 누르면 더해요');
+  }));
+
   undoBtn?.addEventListener('click', () => {
-    if (!points.length || selecting) return;
+    if (selecting) return;
+    if (isLasso()) {
+      if (!lassoOps.length) return;
+      lassoOps.pop();
+      if (!lassoOps.some(o => o.add)) { lassoOps = []; clearPick(); paint('done', '남길 물체를 대충 둘러 그리세요'); return; }
+      const { out, W, H } = composeLasso();
+      selecting = true;
+      applyAlpha(out, W, H, '마지막으로 두른 것을 취소했어요').catch(err => { console.error('[BGCUT] undo', err); paint('error', '되돌리지 못했어요'); })
+        .finally(() => { selecting = false; });
+      return;
+    }
+    if (!points.length) return;
     points.pop();
     runSelect('마지막 점을 취소했어요').catch(err => { console.error('[BGCUT] undo', err); paint('error', '되돌리지 못했어요'); });
   });
@@ -5503,6 +5634,10 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   let pressTimer = 0, pressStart = null, longFired = false;
   drop.addEventListener('pointerdown', (e) => {
     if (!loaded || busy && !sam) return;
+    if (isLasso()) {   // 올가미: 누른 채로 끌어서 둘러 그리기
+      if (selecting) return;
+      trail = [[e.clientX, e.clientY]]; drop.setPointerCapture?.(e.pointerId); e.preventDefault(); drawTrail(); return;
+    }
     pressStart = [e.clientX, e.clientY]; longFired = false;
     clearTimeout(pressTimer);
     pressTimer = setTimeout(() => {
@@ -5512,14 +5647,29 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     }, 450);
   });
   drop.addEventListener('pointermove', (e) => {
+    if (trail) {
+      const [lx, ly] = trail[trail.length - 1];
+      if (Math.hypot(e.clientX - lx, e.clientY - ly) >= 3) { trail.push([e.clientX, e.clientY]); drawTrail(); }
+      return;
+    }
     if (pressStart && Math.hypot(e.clientX - pressStart[0], e.clientY - pressStart[1]) > 10) clearTimeout(pressTimer);
   });
   const endPress = () => { clearTimeout(pressTimer); pressStart = null; };
-  drop.addEventListener('pointerup', endPress); drop.addEventListener('pointercancel', endPress); drop.addEventListener('pointerleave', endPress);
+  const endTrail = (e) => {
+    if (!trail) return false;
+    const t = trail; trail = null; drawTrail();
+    if (e.type === 'pointerup' && t.length >= 6) runLasso(t).catch(err => { console.error('[BGCUT] lasso', err); paint('error', '고르지 못했어요. 다시 둘러 보세요'); });
+    else if (e.type === 'pointerup') paint('done', '물체 둘레를 따라 끌어서 그려 주세요');
+    return true;
+  };
+  drop.addEventListener('pointerup', (e) => { if (!endTrail(e)) endPress(); });
+  drop.addEventListener('pointercancel', (e) => { if (!endTrail(e)) endPress(); });
+  drop.addEventListener('pointerleave', (e) => { if (!trail) endPress(); });
   drop.addEventListener('contextmenu', (e) => { if (loaded) e.preventDefault(); });
 
   drop.addEventListener('click', (e) => {
     if (!loaded) { fileInput.click(); return; }
+    if (isLasso()) return;
     if (longFired) { longFired = false; return; }
     const pt = toImage(e);
     if (pt && points.length) select(pt, false).catch(err => console.error('[BGCUT] add', err));

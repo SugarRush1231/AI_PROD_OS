@@ -5312,7 +5312,60 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   // 별도 작업 공간(Web Worker)에서 돌림: 브라우저 WASM 메모리는 한 번 커지면 줄지 않아서
   // 자동 지우기 모델과 같은 공간에 올리면 탭이 죽음 (시험으로 확인). 워커는 끄면 메모리가 통째로 풀림
   const SAM_WORKER_SRC = `
-    let T, model, processor, inputs, emb, W = 0, H = 0;
+    let T, model, processor, inputs, emb, W = 0, H = 0, gray = null;
+
+    // 가장자리 다듬기: 모델 윤곽은 256×256이라 키우면 계단이 짐
+    // → 원본 사진의 실제 경계를 따라 부드럽게(가이디드 필터) 한 뒤 다시 또렷하게. Python으로 먼저 비교해 고른 값
+    function boxMean(src, w, h, r) {
+      const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+      for (let y = 0; y < h; y++) {
+        const o = y * w; let s = 0;
+        for (let x = 0; x <= Math.min(r, w - 1); x++) s += src[o + x];
+        for (let x = 0; x < w; x++) {
+          const a = x - r - 1, b = x + r;
+          if (x > 0) { if (b < w) s += src[o + b]; if (a >= 0) s -= src[o + a]; }
+          tmp[o + x] = s / (Math.min(w - 1, b) - Math.max(0, x - r) + 1);
+        }
+      }
+      for (let x = 0; x < w; x++) {
+        let s = 0;
+        for (let y = 0; y <= Math.min(r, h - 1); y++) s += tmp[y * w + x];
+        for (let y = 0; y < h; y++) {
+          const a = y - r - 1, b = y + r;
+          if (y > 0) { if (b < h) s += tmp[b * w + x]; if (a >= 0) s -= tmp[a * w + x]; }
+          out[y * w + x] = s / (Math.min(h - 1, b) - Math.max(0, y - r) + 1);
+        }
+      }
+      return out;
+    }
+    function refine(alpha) {
+      // 큰 사진은 긴 변 2048에서 다듬고 원래 크기로 (메모리), 또렷하게는 원래 크기에서
+      const k = Math.min(1, 2048 / Math.max(W, H)), w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
+      const I = new Float32Array(w * h), p = new Float32Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const sx = Math.min(W - 1, Math.floor((x + 0.5) / k)), sy = Math.min(H - 1, Math.floor((y + 0.5) / k)), j = sy * W + sx;
+        I[y * w + x] = gray[j] / 255; p[y * w + x] = alpha[j] / 255;
+      }
+      const r = Math.max(2, Math.round(Math.max(w, h) / 256)), eps = 1e-3, n = w * h;
+      const Ip = new Float32Array(n), II = new Float32Array(n);
+      for (let i = 0; i < n; i++) { Ip[i] = I[i] * p[i]; II[i] = I[i] * I[i]; }
+      const mI = boxMean(I, w, h, r), mp = boxMean(p, w, h, r), mIp = boxMean(Ip, w, h, r), mII = boxMean(II, w, h, r);
+      const a = Ip, b = II;   // 재사용
+      for (let i = 0; i < n; i++) { const av = (mIp[i] - mI[i] * mp[i]) / (mII[i] - mI[i] * mI[i] + eps); a[i] = av; b[i] = mp[i] - av * mI[i]; }
+      const ma = boxMean(a, w, h, r), mb = boxMean(b, w, h, r);
+      const q = new Float32Array(n); for (let i = 0; i < n; i++) q[i] = ma[i] * I[i] + mb[i];
+      const out = new Uint8Array(W * H);
+      for (let y = 0; y < H; y++) {
+        const fy = Math.min(h - 1, Math.max(0, (y + 0.5) * k - 0.5)), y0 = Math.floor(fy), y1 = Math.min(y0 + 1, h - 1), wy = fy - y0;
+        for (let x = 0; x < W; x++) {
+          const fx = Math.min(w - 1, Math.max(0, (x + 0.5) * k - 0.5)), x0 = Math.floor(fx), x1 = Math.min(x0 + 1, w - 1), wx = fx - x0;
+          const v = (q[y0 * w + x0] * (1 - wx) + q[y0 * w + x1] * wx) * (1 - wy) + (q[y1 * w + x0] * (1 - wx) + q[y1 * w + x1] * wx) * wy;
+          out[y * W + x] = Math.round(255 * Math.min(1, Math.max(0, (v - 0.5) * 3 + 0.5)));
+        }
+      }
+      return out;
+    }
+
     self.onmessage = async (e) => {
       const { id, type } = e.data;
       try {
@@ -5323,6 +5376,8 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
         if (type === 'encode') {
           const image = await T.RawImage.read(e.data.src);
           W = image.width; H = image.height;
+          const ch = image.channels, px = image.data; gray = new Uint8Array(W * H);
+          for (let i = 0; i < W * H; i++) gray[i] = ch >= 3 ? (px[i * ch] * 77 + px[i * ch + 1] * 150 + px[i * ch + 2] * 29) >> 8 : px[i * ch];
           inputs = await processor(image); emb = await model.get_image_embeddings(inputs);
           self.postMessage({ id, ok: true, W, H });
         } else if (type === 'select') {
@@ -5339,8 +5394,9 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
           // 후보 3개 중 믿을 만한 것 가운데 가장 큰 덩어리 (갤럭시처럼 '물체 전체'를 우선)
           const best = Math.max(...iou);
           const k = [0, 1, 2].filter(i => iou[i] >= Math.max(0.75, best - 0.1)).sort((a, b) => area[b] - area[a])[0] ?? iou.indexOf(best);
-          const mask = new Uint8Array(plane); for (let i = 0; i < plane; i++) mask[i] = masks.data[k * plane + i] ? 1 : 0;
-          self.postMessage({ id, ok: true, mask, W, H }, [mask.buffer]);
+          const raw = new Uint8Array(plane); for (let i = 0; i < plane; i++) raw[i] = masks.data[k * plane + i] ? 255 : 0;
+          const alpha = refine(raw);
+          self.postMessage({ id, ok: true, alpha, W, H }, [alpha.buffer]);
         } else if (type === 'lasso') {
           // 올가미: 선 안에 고르게 점을 찍어 후보 윤곽을 얻고, 거의 다(80%+) 선 안에 드는 것만 합침
           // → 선 밖으로 번지는 벽·바닥은 빠지고 물체만 남음. 구멍 메우고 선 밖은 잘라냄 (앱과 같은 방식)
@@ -5398,7 +5454,8 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
               alpha[y * W + x] = Math.round(255 / (1 + Math.exp(-2 * v)));
             }
           }
-          self.postMessage({ id, ok: true, alpha, W, H }, [alpha.buffer]);
+          const fine = refine(alpha);
+          self.postMessage({ id, ok: true, alpha: fine, W, H }, [fine.buffer]);
         }
       } catch (err) { self.postMessage({ id, ok: false, error: String(err && err.message || err) }); }
     };`;
@@ -5476,8 +5533,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   }
 
   async function applySelect(msg) {
-    const { mask, W, H } = await samCall('select', { points });
-    const alpha = new Uint8Array(W * H); for (let i = 0; i < alpha.length; i++) alpha[i] = mask[i] ? 255 : 0;
+    const { alpha, W, H } = await samCall('select', { points });
     await applyAlpha(alpha, W, H, msg);
   }
 

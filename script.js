@@ -5275,7 +5275,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     busy = true; drop.setAttribute('aria-busy', 'true');
     try {
       const src = await toDataUrl(file);   // CSP가 blob: 이미지를 막으므로 data: 주소
-      original.src = src; original.hidden = false; loaded = true; points = []; lassoOps = []; clearOverlay(); setMode('add'); if (pickBar) pickBar.hidden = true; if (methodBar) methodBar.hidden = false;
+      original.src = src; original.hidden = false; loaded = true; points = []; lassoOps = []; clearOverlay(); setMode('add'); if (pickBar) pickBar.hidden = true; if (methodBar) methodBar.hidden = false; drop.classList.toggle('is-lasso', isLasso());
       baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
       // 브라우저 메모리(WASM)는 모델 둘을 같이 못 들고 있어서(같이 올리면 탭이 죽음, 시험으로 확인)
       // 자동 지우기 → 그 모델 내려놓기 → 꾹 눌러 고르기 분석 순서로 진행
@@ -5666,6 +5666,10 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   drop.addEventListener('pointercancel', (e) => { if (!endTrail(e)) endPress(); });
   drop.addEventListener('pointerleave', (e) => { if (!trail) endPress(); });
   drop.addEventListener('contextmenu', (e) => { if (loaded) e.preventDefault(); });
+  // 폰: 올가미 그리는 손가락을 브라우저가 스크롤로 가져가 선이 끊기는 것 막기 (CSS touch-action과 함께)
+  const stopScroll = (e) => { if (loaded && isLasso()) e.preventDefault(); };
+  drop.addEventListener('touchstart', stopScroll, { passive: false });
+  drop.addEventListener('touchmove', stopScroll, { passive: false });
 
   drop.addEventListener('click', (e) => {
     if (!loaded) { fileInput.click(); return; }

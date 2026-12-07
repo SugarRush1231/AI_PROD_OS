@@ -1030,6 +1030,13 @@
           <span class="bgr-tag">결과</span>
         </div>
         <div class="bgr-foot">
+          <div class="bgr-pick" id="bgr-pick" hidden>
+            <div class="refedit-opt" role="radiogroup" aria-label="짧게 누르면">
+              <label><input type="radio" name="bgr-mode" value="add" checked><span>더하기</span></label>
+              <label><input type="radio" name="bgr-mode" value="sub"><span>빼기</span></label>
+            </div>
+            <button type="button" id="bgr-undo" class="btn-copy bgr-btn">되돌리기</button>
+          </div>
           <div id="bgr-status" class="img2prompt-status" role="status" aria-live="polite" hidden></div>
           <div class="bgr-actions">
             <button type="button" id="bgr-copy" class="btn-copy bgr-btn" hidden>복사</button>

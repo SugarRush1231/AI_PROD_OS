@@ -5275,7 +5275,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     busy = true; drop.setAttribute('aria-busy', 'true');
     try {
       const src = await toDataUrl(file);   // CSP가 blob: 이미지를 막으므로 data: 주소
-      original.src = src; original.hidden = false; loaded = true; points = []; clearOverlay();
+      original.src = src; original.hidden = false; loaded = true; points = []; clearOverlay(); setMode('add'); if (pickBar) pickBar.hidden = true;
       baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
       // 브라우저 메모리(WASM)는 모델 둘을 같이 못 들고 있어서(같이 올리면 탭이 죽음, 시험으로 확인)
       // 자동 지우기 → 그 모델 내려놓기 → 꾹 눌러 고르기 분석 순서로 진행
@@ -5327,10 +5327,11 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
         } else if (type === 'select') {
           const pts = e.data.points, n = pts.length;
           const [rh, rw] = inputs.reshaped_input_sizes[0];
-          const p = new Float32Array(n * 2); pts.forEach(([x, y], i) => { p[i * 2] = x * rw / W; p[i * 2 + 1] = y * rh / H; });
+          const p = new Float32Array(n * 2), l = new BigInt64Array(n);   // 점마다 1 = 남기기, 0 = 빼기
+          pts.forEach(([x, y, keep], i) => { p[i * 2] = x * rw / W; p[i * 2 + 1] = y * rh / H; l[i] = keep === false ? 0n : 1n; });
           const out = await model({ ...emb,
             input_points: new T.Tensor('float32', p, [1, 1, n, 2]),
-            input_labels: new T.Tensor('int64', new BigInt64Array(n).fill(1n), [1, 1, n]) });
+            input_labels: new T.Tensor('int64', l, [1, 1, n]) });
           const masks = (await processor.post_process_masks(out.pred_masks, inputs.original_sizes, inputs.reshaped_input_sizes))[0];
           const iou = Array.from(out.iou_scores.data), plane = W * H;
           const area = [0, 1, 2].map(k => { let c = 0; for (let i = k * plane; i < (k + 1) * plane; i++) if (masks.data[i]) c++; return c; });
@@ -5381,10 +5382,41 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     return [px, py];
   }
 
+  // 짧게 누르면: 더하기 / 빼기 (빼기 = SAM에 '여기는 아님' 점). 찍힌 점을 누르면 그 점 취소
+  const pickBar = document.getElementById('bgr-pick');
+  const undoBtn = document.getElementById('bgr-undo');
+  const modeSub = () => section.querySelector('input[name="bgr-mode"]:checked')?.value === 'sub';
+  const setMode = (v) => { const r = section.querySelector(`input[name="bgr-mode"][value="${v}"]`); if (r) r.checked = true; };
+  let selecting = false, lastMask = null;
+
+  function clearPick() {
+    points = []; lastMask = null; setMode('add'); if (pickBar) pickBar.hidden = true; clearOverlay();
+    cutout.hidden = true; cutout._blob = null; resultEmpty.hidden = false; resultPane.classList.remove('has-cutout');
+    save.hidden = true; if (copyBtn) copyBtn.hidden = true;
+  }
+
   async function select(pt, fresh) {
     if (!sam) { paint('busy', '사진 분석 중… 잠시 뒤 다시 꾹 누르세요'); return; }
-    if (fresh) points = []; else if (!points.length) return;
-    points.push(pt);
+    if (selecting) return;
+    if (fresh) { points = []; setMode('add'); points.push([pt[0], pt[1], true]); }
+    else {
+      if (!points.length) return;
+      const hitR = 20 / imageRect().s;   // 화면에서 20px 안쪽 = 찍힌 점을 누른 것
+      let hit = -1; points.forEach(([x, y], i) => { if (Math.hypot(x - pt[0], y - pt[1]) <= hitR) hit = i; });
+      if (hit >= 0) { points.splice(hit, 1); return runSelect('누른 점을 취소했어요'); }
+      points.push([pt[0], pt[1], !modeSub()]);
+      if (modeSub()) return runSelect('누른 부분을 뺐어요 · 찍힌 점을 누르면 그 점이 취소돼요');
+    }
+    await runSelect('고른 부분만 남겼어요 · 짧게 누르면 더하고, 꾹 누르면 다시 골라요');
+  }
+
+  async function runSelect(msg) {
+    if (!points.some(p => p[2])) { clearPick(); paint('done', '남길 부분을 꾹 누르세요 · 짧게 누르면 더해요'); return; }
+    selecting = true;
+    try { await applySelect(msg); } finally { selecting = false; }
+  }
+
+  async function applySelect(msg) {
     const { mask, W, H } = await samCall('select', { points });
     const plane = W * H;
 
@@ -5395,8 +5427,27 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     for (let i = 0; i < plane; i++) d.data[i * 4 + 3] = mask[i] ? d.data[i * 4 + 3] : 0;
     g.putImageData(d, 0, 0);
     await showResult(await new Promise(r => c.toBlob(r, 'image/png')));
+    lastMask = { mask, W, H };
     drawSelection(mask, W, H);
-    paint('done', '고른 부분만 남겼어요 · 짧게 누르면 더하고, 꾹 누르면 다시 골라요');
+    if (pickBar) pickBar.hidden = false;
+    paint('done', msg);
+  }
+
+  undoBtn?.addEventListener('click', () => {
+    if (!points.length || selecting) return;
+    points.pop();
+    runSelect('마지막 점을 취소했어요').catch(err => { console.error('[BGCUT] undo', err); paint('error', '되돌리지 못했어요'); });
+  });
+
+  // 찍은 점 표시: 남기기 = 앰버, 빼기 = 회색에 가로줄
+  function drawDots(g, ox, oy, ow, oh, W, H, dpr) {
+    const r = 7 * dpr, ring = 2 * dpr;
+    for (const [x, y, keep] of points) {
+      const cx = ox + x * ow / W, cy = oy + y * oh / H;
+      g.beginPath(); g.arc(cx, cy, r + ring, 0, Math.PI * 2); g.fillStyle = 'rgba(0,0,0,.8)'; g.fill();
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fillStyle = keep ? '#e8a33d' : '#b4b4b8'; g.fill();
+      if (!keep) { g.beginPath(); g.moveTo(cx - r * 0.55, cy); g.lineTo(cx + r * 0.55, cy); g.strokeStyle = '#141415'; g.lineWidth = ring; g.stroke(); }
+    }
   }
 
   // 고른 부분: 바깥은 어둡게, 테두리를 따라 빛이 한 번 지나감
@@ -5443,6 +5494,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
         g.drawImage(band, ox, oy, ow, oh);
         glowFrame = requestAnimationFrame(frame);
       }
+      drawDots(g, ox, oy, ow, oh, W, H, dpr);
     };
     cancelAnimationFrame(glowFrame); glowFrame = requestAnimationFrame(frame);
   }

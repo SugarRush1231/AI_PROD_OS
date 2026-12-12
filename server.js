@@ -18,6 +18,7 @@ const passport = require('passport');
 const nativeAuth = require('./native-auth');
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const { canUseSpicy, spicyImageRouter } = require('./spicy-image');
+const { canUseSiray, sirayImageRouter } = require('./siray-image');
 const { archiveSource, initMediaDb, mediaLibrary } = require('./media-library');
 const multer = require('multer');
 const axios = require('axios');
@@ -236,7 +237,7 @@ const dbApiLimiter = rateLimit({
 app.get('/api/me', generalApiLimiter, (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json({ user: publicProfile(req.user), canUsePaid: canUsePaid(req), canUseSpicy: canUseSpicy(req),
-        canSaveMedia: isGoogleOwner(req),
+        canUseSiray: canUseSiray(req), canSaveMedia: isGoogleOwner(req),
         csrfToken: req.user ? csrfToken(req) : null, mediaLibraryEnabled: Boolean(req.user && archive.enabled) });
 });
 
@@ -252,7 +253,7 @@ app.post('/api/native/exchange', nativeExchangeLimiter, express.json({ limit: '2
     if (!user) return res.status(401).json({ error: '로그인 코드가 만료됐어요. 다시 로그인해 주세요.' });
     req.logIn(user, (err) => {
         if (err) return next(err);
-        res.json({ user: publicProfile(req.user), canUsePaid: canUsePaid(req), canUseSpicy: canUseSpicy(req), csrfToken: csrfToken(req) });
+        res.json({ user: publicProfile(req.user), canUsePaid: canUsePaid(req), canUseSpicy: canUseSpicy(req), canUseSiray: canUseSiray(req), csrfToken: csrfToken(req) });
     });
 });
 
@@ -281,6 +282,11 @@ app.use('/api/spicy-image', (req, res, next) => {
     if (!canUseSpicy(req)) return res.status(403).json({ error: '소유자 계정에서만 사용할 수 있습니다.' });
     next();
 }, express.json({ limit: '14mb' }), spicyImageRouter(undefined, { pool, generationQuota }));
+// Seedream 5.5 (Siray): 관리자 전용, 관리자 기본 모델. 참고 이미지는 data URL로 그대로 보냄 (최대 10장·10 MiB)
+app.use('/api/siray-image', (req, res, next) => {
+    if (!canUseSiray(req)) return res.status(403).json({ error: '소유자 계정에서만 사용할 수 있습니다.' });
+    next();
+}, express.json({ limit: '14mb' }), sirayImageRouter(undefined, { pool, generationQuota }));
 app.use('/api/video/create', ensurePaidAccess, express.json({ limit: '32mb' }));
 app.use('/api/image-to-prompt', express.json({ limit: '8mb' }));   // 사진 1장(줄여서 보냄)
 app.use('/api/reference-edit-prompt', express.json({ limit: '12mb' }));   // 사진 2장(줄여서 보냄)
@@ -1525,6 +1531,11 @@ const initDb = async () => {
         token TEXT, task_id TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), finished_at TIMESTAMPTZ,
         PRIMARY KEY (user_id, fingerprint)
       );
+      CREATE TABLE IF NOT EXISTS siray_operations (
+        user_id TEXT NOT NULL, request_id TEXT NOT NULL, task_id TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), finished_at TIMESTAMPTZ,
+        PRIMARY KEY (user_id, request_id)
+      );
     `);
     await pool.query(`
       CREATE TABLE IF NOT EXISTS user_presets (
@@ -1551,6 +1562,7 @@ async function pruneExpiredState() {
     await pool.query('DELETE FROM app_sessions WHERE expires_at <= NOW()');
     await pool.query('DELETE FROM api_usage WHERE window_id < extract(epoch FROM now()) - 172800');
     await pool.query("DELETE FROM spicy_operations WHERE finished_at < NOW() - INTERVAL '2 days'");
+    await pool.query("DELETE FROM siray_operations WHERE created_at < NOW() - INTERVAL '2 days'");
     await archive.prune();
 }
 

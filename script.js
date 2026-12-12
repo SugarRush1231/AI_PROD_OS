@@ -2544,7 +2544,7 @@ async function checkAuthStatus() {
       MyPresets.fetchFromServer();
       updateAuthUIInputs(true);
       initMediaLibrary();
-      if (data.canUseSpicy) initSpicyImageControls(data.user.id);
+      if (data.canUseSpicy || data.canUseSiray) initSpicyImageControls(data.user.id, { spicy: data.canUseSpicy, siray: data.canUseSiray });
       if (typeof syncVpsSettingsFromServer === 'function') {
         syncVpsSettingsFromServer();
       }
@@ -3073,7 +3073,7 @@ function addSeedreamFiles(files) {
       total += file.size;
     }
     if (skipped) alert(`${skipped}개 파일을 추가하지 못했습니다. JPG·PNG·WebP·GIF, 최대 10장, 전체 10 MiB까지 첨부할 수 있습니다.`);
-    renderSeedreamRefs(document.getElementById('image-provider').value === 'spicy');
+    renderSeedreamRefs(isSeedreamProvider());
   });
 }
 
@@ -3095,7 +3095,7 @@ seedreamEditor.element.addEventListener('drop', event => addSeedreamFiles(event.
 
     imageFileInput.addEventListener('change', (e) => {
       if (e.target.files && e.target.files[0]) {
-        if (document.getElementById('image-provider').value === 'spicy') addSeedreamFiles(e.target.files);
+        if (isSeedreamProvider()) addSeedreamFiles(e.target.files);
         else handleImageSelection(e.target.files[0]);
         e.target.value = '';
       }
@@ -3200,14 +3200,24 @@ function calculateAspectRatio(base64Str) {
 let spicyImageStorageKey;
 let checkingSpicyRecovery = false;
 
-function initSpicyImageControls(ownerId) {
+// Seedream은 두 경로: Siray(관리자 기본) · SpicyAPI. 둘 다 같은 참고 이미지·@image 입력을 씀
+function isSeedreamProvider() {
+  const value = document.getElementById('image-provider')?.value;
+  return value === 'siray' || value === 'spicy';
+}
+
+function initSpicyImageControls(ownerId, can = { spicy: true, siray: false }) {
   const controls = document.getElementById('spicy-image-controls');
   const provider = document.getElementById('image-provider');
   const ratio = document.getElementById('imageRatioInput');
   if (!controls || !provider || !ratio) return;
-  const ratioByProvider = { default: ratio.value, spicy: '9:16' };
+  const ratioByProvider = { default: ratio.value, spicy: '9:16', siray: '9:16' };
   let activeProvider = 'default';
   spicyImageStorageKey = `spicy-image-pending:${ownerId}`;
+  sirayImageStorageKey = `siray-image-pending:${ownerId}`;
+  for (const option of [...(provider.options || [])]) {
+    if ((option.value === 'spicy' && !can.spicy) || (option.value === 'siray' && !can.siray)) option.remove();
+  }
   controls.hidden = false;
   provider.addEventListener('change', () => {
     if (provider.value !== activeProvider) {
@@ -3215,12 +3225,13 @@ function initSpicyImageControls(ownerId) {
       activeProvider = provider.value;
       ratio.value = ratioByProvider[activeProvider];
     }
-    const isSpicy = provider.value === 'spicy';
+    const isSpicy = ['siray', 'spicy'].includes(provider.value);
+    const isSiray = provider.value === 'siray';
     document.getElementById('spicy-output-settings').hidden = !isSpicy;
     document.getElementById('spicy-image-wallet').hidden = !isSpicy;
     document.getElementById('spicy-reference-count').hidden = !isSpicy;
     document.getElementById('image-reference-panel').classList.toggle('is-seedream', isSpicy);
-    document.getElementById('image-engine-status').textContent = isSpicy ? 'Seedream 5.5 Edit' : 'API Active';
+    document.getElementById('image-engine-status').textContent = isSiray ? 'Seedream 5.5 · Siray' : isSpicy ? 'Seedream 5.5 Edit' : 'API Active';
     seedreamEditor.element.dataset.placeholder = '바꿀 내용을 입력하세요. @를 입력하면 첨부 이미지를 선택할 수 있어요.';
     seedreamEditor.element.setAttribute('aria-labelledby', 'image-prompt-label');
     document.getElementById('image-file-input').multiple = isSpicy;
@@ -3236,25 +3247,27 @@ function initSpicyImageControls(ownerId) {
   });
   document.addEventListener('visibilitychange', resumeSpicyImage);
   window.addEventListener('online', resumeSpicyImage);
-  provider.value = 'spicy';
+  provider.value = can.siray ? 'siray' : 'spicy';
   provider.dispatchEvent(new Event('change'));
 }
 
 async function resumeSpicyImage() {
-  const isPaused = () => sessionStorage.getItem(`${spicyImageStorageKey}:paused`);
-  if (checkingSpicyRecovery || document.hidden || isPaused() ||
-      document.getElementById('image-provider').value !== 'spicy' ||
+  const providerValue = document.getElementById('image-provider').value;
+  const siray = providerValue === 'siray';
+  const storageKey = siray ? sirayImageStorageKey : spicyImageStorageKey;
+  const isPaused = () => sessionStorage.getItem(`${storageKey}:paused`);
+  if (checkingSpicyRecovery || document.hidden || isPaused() || !['siray', 'spicy'].includes(providerValue) ||
       document.getElementById('image-generate-btn').disabled) return;
   checkingSpicyRecovery = true;
   try {
-    const saved = readSpicyPending();
-    const { taskId } = saved?.taskId ? saved : (await spicyImageRequest('pending')) || {};
+    const saved = siray ? readSirayPending() : readSpicyPending();
+    const { taskId } = saved?.taskId ? saved : (await (siray ? sirayImageRequest : spicyImageRequest)('pending')) || {};
     if (!taskId) return;
     const resume = () => {
       if (!document.hidden && !isPaused()) return generateImage(taskId);
     };
     if (navigator.locks) {
-      await navigator.locks.request(spicyImageStorageKey, { ifAvailable: true }, lock => lock && resume());
+      await navigator.locks.request(storageKey, { ifAvailable: true }, lock => lock && resume());
     } else {
       await resume();
     }
@@ -3291,6 +3304,12 @@ async function refreshSpicyBalance() {
   const balance = document.getElementById('spicy-image-balance');
   const prepaidBalance = document.getElementById('spicy-prepaid-balance');
   try {
+    if (document.getElementById('image-provider')?.value === 'siray') {
+      const { available } = await sirayImageRequest('balance');
+      balance.textContent = `USD ${Number(available).toFixed(2)}`;
+      prepaidBalance.hidden = true;
+      return;
+    }
     const { available, prepaid } = await spicyImageRequest('balance');
     balance.textContent = `USD ${available}`;
     prepaidBalance.hidden = prepaid == null || Number(prepaid) === Number(available);
@@ -3345,6 +3364,106 @@ function loadSpicyResult(image, url, signal) {
     timeout.addEventListener('abort', aborted, { once: true });
     image.src = url;
   });
+}
+
+let sirayImageStorageKey;
+
+function readSirayPending() {
+  const saved = JSON.parse(localStorage.getItem(sirayImageStorageKey) || 'null');
+  // 접수 응답을 못 받은 요청 ID는 10분 지나면 버림 (그 뒤엔 새 요청으로)
+  if (saved && !saved.taskId && !(Date.now() - (saved.at || 0) < 10 * 60 * 1000)) {
+    localStorage.removeItem(sirayImageStorageKey);
+    return null;
+  }
+  return saved;
+}
+
+async function sirayImageRequest(path, body, signal) {
+  const options = body === undefined ? {} : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  };
+  const timeout = AbortSignal.timeout(path === 'create' ? 120000 : 25000);
+  const response = await apiFetch(`/api/siray-image/${path}`, {
+    ...options, signal: signal ? AbortSignal.any([timeout, signal]) : timeout
+  });
+  const data = await response.json().catch(error => {
+    if (response.ok) throw error;
+    return {};
+  });
+  if (!response.ok) throw Object.assign(new Error(data.error || 'Siray 요청에 실패했습니다.'), {
+    status: response.status, code: data.code
+  });
+  return data;
+}
+
+// Seedream 5.5 (Siray): 접수(작업 ID) → 상태 조회 → 결과. 견적 단계 없음
+// 참고 이미지 있으면 i2i, 없으면 t2i (서버가 고름). 같은 요청 ID로만 다시 접수해 두 번 결제 막음
+async function runSirayEdit(prompt, images, ratio, status, { signal, onSubmitted, recoveryTaskId, loadResult } = {}) {
+  signal?.throwIfAborted();
+  let pending = recoveryTaskId ? { taskId: recoveryTaskId } : readSirayPending() || await sirayImageRequest('pending', undefined, signal);
+  const price = images.length ? 0.02 + 0.008 * images.length : 0.02;   // Siray 1K 가격 (2026-12 기준)
+  const estimate = pending ? '' : ` · 예상 비용 약 USD ${price.toFixed(3)}`;
+  if (pending?.taskId) onSubmitted?.();
+  if (!pending?.taskId) {
+    if (!pending) {
+      if (!prompt) throw new Error('프롬프트를 입력해 주세요.');
+      const requestId = crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+      pending = { requestId, prompt, images, ratio };
+    }
+    if (status) status.textContent = `Seedream 요청 중…${estimate}`;
+    // 요청 ID는 접수 전에 저장 (응답이 끊겨도 같은 ID로만 다시 보냄). 사진은 저장하지 않음
+    localStorage.setItem(sirayImageStorageKey, JSON.stringify({ requestId: pending.requestId, at: pending.at ?? Date.now() }));
+    onSubmitted?.();
+    try {
+      const created = await sirayImageRequest('create', {
+        prompt: pending.prompt ?? prompt, images: pending.images ?? images, ratio: pending.ratio ?? ratio, requestId: pending.requestId
+      }, signal);
+      pending = { taskId: created.taskId };
+    } catch (error) {
+      if ([400, 402, 403].includes(error.status)) localStorage.removeItem(sirayImageStorageKey);
+      throw error;
+    }
+  }
+
+  localStorage.setItem(sirayImageStorageKey, JSON.stringify(pending));
+  const showStatus = text => { if (status) status.textContent = `${text}${estimate}`; };
+  showStatus(recoveryTaskId ? '기존 Seedream 작업의 결과 확인 중…' : 'Seedream 작업이 접수됐습니다. 상태 확인 중…');
+  const path = `task/${encodeURIComponent(pending.taskId)}`;
+  let fileAttempts = 0;
+  for (let delay = recoveryTaskId ? 0 : 3000; ; delay = Math.min(Math.max(3000, delay * 1.4), 12000)) {
+    await waitForTaskLookup(delay, signal);
+    signal?.throwIfAborted();
+    let task;
+    try {
+      task = await sirayImageRequest(path, undefined, signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error.status === 404) { localStorage.removeItem(sirayImageStorageKey); throw error; }
+      if (!canRetryTaskLookup(error)) throw error;
+      showStatus('연결이 끊겼거나 응답이 늦습니다. 기존 작업을 다시 확인합니다…');
+      continue;
+    }
+    if (task.state === 'queued' || task.state === 'running') {
+      showStatus(task.state === 'queued' ? 'Seedream 작업 대기열에 있습니다…'
+        : `Seedream 이미지 만드는 중…${task.progress ? ` ${task.progress}` : ''}`);
+      continue;
+    }
+    if (task.state === 'success' && task.url) {
+      showStatus('완료 · 이미지 불러오는 중…');
+      try {
+        await loadResult?.(task.url);
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (++fileAttempts >= 3) throw error;
+        showStatus('이미지 링크를 다시 확인하는 중…');
+        continue;
+      }
+      localStorage.removeItem(sirayImageStorageKey);
+      return { data: { url: task.url, provider: 'siray:seedream-5.5', archiveToken: task.archiveToken } };
+    }
+    localStorage.removeItem(sirayImageStorageKey);
+    throw new Error(`이미지를 만들지 못했습니다.${task.error ? ' ' + task.error : ''}`);
+  }
 }
 
 async function runSpicyEdit(prompt, images, ratio, status, { signal, onSubmitted, recoveryTaskId, loadResult } = {}) {
@@ -3518,9 +3637,11 @@ async function generateImage(recoveryTaskId) {
   const placeholder = document.getElementById('image-placeholder');
   const btn = document.getElementById('image-generate-btn');
   if (btn.disabled) return;
-  const useSpicy = Boolean(spicyImageStorageKey && document.getElementById('image-provider')?.value === 'spicy');
+  const useSiray = Boolean(sirayImageStorageKey && document.getElementById('image-provider')?.value === 'siray');
+  const useSpicy = useSiray || Boolean(spicyImageStorageKey && document.getElementById('image-provider')?.value === 'spicy');
+  const seedreamKey = useSiray ? sirayImageStorageKey : spicyImageStorageKey;
   if (recoveryTaskId && !useSpicy) return;
-  if (useSpicy && !recoveryTaskId) sessionStorage.removeItem(`${spicyImageStorageKey}:paused`);
+  if (useSpicy && !recoveryTaskId) sessionStorage.removeItem(`${seedreamKey}:paused`);
   const choicePanel = document.getElementById('post-gen-choices');
 
   // UI 초기화: 이전 결과물(이미지 및 선택지)을 모두 숨기고 로딩상태 준비
@@ -3616,10 +3737,10 @@ async function generateImage(recoveryTaskId) {
   let manuallyStopped = false;
   if (useSpicy) {
     stop.hidden = false;
-    stop.textContent = '비용 확인 중단';
+    stop.textContent = useSiray ? '중단' : '비용 확인 중단';
     stop.onclick = () => {
       manuallyStopped = true;
-      if (submitted) sessionStorage.setItem(`${spicyImageStorageKey}:paused`, '1');
+      if (submitted) sessionStorage.setItem(`${seedreamKey}:paused`, '1');
       controller.abort();
     };
   }
@@ -3627,7 +3748,7 @@ async function generateImage(recoveryTaskId) {
   try {
     const editWithReferences = async () => {
       if (!recoveryTaskId) await spicyFileBatch;
-      return runSpicyEdit(cleanPrompt, spicyReferenceImages.map(ref => ref.src), ratioValue, statusTxt, {
+      return (useSiray ? runSirayEdit : runSpicyEdit)(cleanPrompt, spicyReferenceImages.map(ref => ref.src), ratioValue, statusTxt, {
         signal: controller.signal,
         recoveryTaskId,
         loadResult: url => loadSpicyResult(resultImage, url, controller.signal),
@@ -3642,7 +3763,7 @@ async function generateImage(recoveryTaskId) {
 
     const responseData = useSpicy
       ? await (!recoveryTaskId && navigator.locks
-        ? navigator.locks.request(spicyImageStorageKey, { ifAvailable: true }, lock => {
+        ? navigator.locks.request(seedreamKey, { ifAvailable: true }, lock => {
           if (!lock) throw new Error('다른 탭에서 Seedream 요청을 처리 중입니다.');
           return editWithReferences();
         })
@@ -3701,7 +3822,7 @@ async function generateImage(recoveryTaskId) {
     // 실제 사용된 엔진 표시 (Kie 실패 시 폴백 사유도 노출)
     const engineEl = document.getElementById('image-engine-status');
     const provider = responseData.data && responseData.data.provider;
-    if (engineEl) engineEl.innerText = useSpicy ? 'SpicyAPI · Seedream 5.5 Edit' : 'API Active';
+    if (engineEl) engineEl.innerText = useSiray ? 'Siray · Seedream 5.5' : useSpicy ? 'SpicyAPI · Seedream 5.5 Edit' : 'API Active';
     if (responseData.data && responseData.data.fallbackReason) {
       console.warn('[IMAGE] 폴백 사유:', responseData.data.fallbackReason);
       if (typeof addLog === 'function') addLog(`!! 이미지 폴백: ${responseData.data.fallbackReason}`, 'error');

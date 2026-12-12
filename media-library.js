@@ -287,6 +287,25 @@ function mediaLibrary(pool, storage = storageFromEnv(), fetchMedia = downloadSou
             res.json({ id: await save(req.user.id, 'video', { body: bytes, size: bytes.length, mime }, sourceHash) });
         } finally { await fs.unlink(req.file.path).catch(() => {}); }
     }));
+    // 화면에서 손본 이미지(예: 원본 비율로 자른 Seedream 결과) 보관
+    router.post('/upload-image', (req, res, next) => {
+        if (saving >= 2) return res.status(429).json({ error: '보관 중인 파일이 많습니다.' });
+        saving++;
+        let finished = false;
+        const release = () => { if (!finished) { saving--; finished = true; } };
+        res.once('finish', release);
+        res.once('close', release);
+        next();
+    }, upload.single('image'), route(async (req, res) => {
+        if (!req.file) fail(400, '보관할 이미지가 없습니다.');
+        try {
+            if (req.file.size > MAX_FILE.image) fail(413, '이미지는 10 MiB까지 보관할 수 있습니다.');
+            const bytes = await fs.readFile(req.file.path);
+            const mime = inspectMedia(bytes, 'image');
+            const sourceHash = createHash('sha256').update(bytes).digest('hex');
+            res.json({ id: await save(req.user.id, 'image', { body: bytes, size: bytes.length, mime }, sourceHash) });
+        } finally { await fs.unlink(req.file.path).catch(() => {}); }
+    }));
     router.param('id', (req, res, next, id) => {
         if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) return res.sendStatus(404);
         next();

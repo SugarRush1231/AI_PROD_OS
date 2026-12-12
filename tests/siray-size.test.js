@@ -48,3 +48,36 @@ test('Siray: auto ratio follows Image 1, falls back to nearest preset size', asy
     await create('auto', portrait);
     assert.deepEqual(sent, ['864x1152']);
 });
+
+test('Siray: result relay — owner task only, https redirects, images only', async (t) => {
+    process.env.sirayAI = 'mock-siray-key';
+    process.env.SPICY_OWNER_GOOGLE_ID = 'owner';
+    process.env.SESSION_SECRET ||= 'mock-session-secret-32-characters';
+    const png = Buffer.from('89504e470d0a1a0a', 'hex');
+    let hops = [];
+    const mockFetch = async (url) => {
+        const u = new URL(url);
+        if (u.hostname === 'api.siray.ai' && u.pathname.startsWith('/v1/images/generations/async/')) {
+            return { ok: true, status: 200, text: async () => JSON.stringify({ code: 'success', data: { status: 'SUCCESS', outputs: ['https://api.siray.ai/redirect/x'] } }) };
+        }
+        hops.push(url);
+        if (u.pathname === '/redirect/x') return { ok: false, status: 302, headers: new Map([['location', 'https://cdn.example.test/a.png']]) };
+        if (u.hostname === 'cdn.example.test') return { ok: true, status: 200, headers: new Map([['content-type', 'image/png']]), buffer: async () => png };
+        throw new Error('unexpected ' + url);
+    };
+    const rows = [{ user_id: 'owner', task_id: 'img_task_1' }];
+    const pool = { query: async (sql, params) => ({ rows: rows.filter(r => r.user_id === params[0] && r.task_id === params[1]) }) };
+    const app = express();
+    app.use((req, res, next) => { req.isAuthenticated = () => true; req.user = { provider: 'google', id: req.get('Test-User') || 'owner' }; next(); },
+        sirayImageRouter(mockFetch, { pool }));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => server.close());
+    const base = `http://127.0.0.1:${server.address().port}/result/`;
+    const ok = await fetch(base + 'img_task_1');
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await ok.arrayBuffer()), png);
+    assert.deepEqual(hops, ['https://api.siray.ai/redirect/x', 'https://cdn.example.test/a.png']);
+    assert.equal((await fetch(base + 'img_task_999')).status, 404);   // 내 작업이 아님
+});

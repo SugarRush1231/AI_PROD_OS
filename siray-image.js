@@ -257,6 +257,37 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
         return { taskId: task.task_id, size };
     }));
 
+    // 결과 이미지를 우리 주소로 넘겨줌: 브라우저가 Siray 쪽 이미지는 픽셀을 못 읽어서(다른 사이트),
+    // 비율 '자동' 결과를 원본 구도에 맞춰 자르려면 같은 주소에서 받아야 함
+    router.get('/result/:id', async (req, res) => {
+        try {
+            if (!TASK_ID.test(req.params.id)) fail(400, '유효한 작업 ID가 필요합니다.');
+            if (pool) {
+                const { rows } = await pool.query('SELECT 1 FROM siray_operations WHERE user_id = $1 AND task_id = $2', [req.user.id, req.params.id]);
+                if (!rows[0]) fail(404, 'Seedream 작업을 찾을 수 없습니다.');
+            }
+            const task = await api(`/v1/images/generations/async/${encodeURIComponent(req.params.id)}`);
+            const outputs = [...(task.outputs || []), ...(task.outputs_metadata || []), task.output, task.url].flat()
+                .map(item => typeof item === 'string' ? item : item?.url);
+            let url = outputs.find(item => typeof item === 'string' && /^https:\/\//.test(item));
+            if (!url) fail(404, '결과 이미지가 아직 없습니다.');
+            for (let hop = 0; ; hop++) {   // https만, 리다이렉트 3번까지
+                const response = await request(url, { redirect: 'manual', timeout: 30000, size: 25 * 1024 * 1024 });
+                if ([301, 302, 303, 307, 308].includes(response.status) && hop < 3) {
+                    url = new URL(response.headers.get('location'), url).href;
+                    if (!url.startsWith('https://')) fail(502, '결과 이미지 주소가 올바르지 않습니다.');
+                    continue;
+                }
+                const type = response.headers.get('content-type') || '';
+                if (!response.ok || !/^image\/(png|jpeg|webp)/.test(type)) fail(502, '결과 이미지를 받지 못했습니다.');
+                res.set('Content-Type', type.split(';')[0]);
+                return res.send(await response.buffer());
+            }
+        } catch (error) {
+            res.status(error.status || 502).json({ error: error.status ? error.message : '결과 이미지를 받지 못했습니다.' });
+        }
+    });
+
     router.get('/task/:id', route(async (req) => {
         if (!TASK_ID.test(req.params.id)) fail(400, '유효한 작업 ID가 필요합니다.');
         if (pool) {

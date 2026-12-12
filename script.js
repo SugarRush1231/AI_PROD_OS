@@ -170,10 +170,11 @@ function renderMediaLibrary(kind, message) {
         button.disabled = true;
         button.textContent = '보관 중…';
         try {
-          if (entry.blob && entry.blob.size > 50 * 1024 * 1024) throw new Error('영상은 50 MiB까지 보관할 수 있습니다.');
+          const isImage = entry.kind === 'image';
+          if (entry.blob && entry.blob.size > (isImage ? 10 : 50) * 1024 * 1024) throw new Error(isImage ? '이미지는 10 MiB까지 보관할 수 있습니다.' : '영상은 50 MiB까지 보관할 수 있습니다.');
           const data = entry.blob ? new FormData() : JSON.stringify({ token: entry.token });
-          if (entry.blob) data.append('video', entry.blob, 'generated-video');
-          const item = await archiveRequest(entry.blob ? '/upload-video' : '', {
+          if (entry.blob) data.append(isImage ? 'image' : 'video', entry.blob, isImage ? 'generated-image.png' : 'generated-video');
+          const item = await archiveRequest(entry.blob ? (isImage ? '/upload-image' : '/upload-video') : '', {
             method: 'POST', body: data, headers: entry.blob ? undefined : { 'Content-Type': 'application/json' }
           });
           if (panel.hidden) return;
@@ -3396,10 +3397,135 @@ async function sirayImageRequest(path, body, signal) {
   return data;
 }
 
+// ── 비율 '자동'인데 Siray가 정해진 비율(예: 3:4)로 만든 결과를 원본(Image 1) 구도에 맞춰 자름 (앱과 같은 방식) ──
+//  1) 사람이 있으면 원본·결과의 얼굴 5점(YuNet)으로 결과 속 인물이 얼마나 커지고 옮겨졌는지 계산 → 원본 테두리를 옮겨 자름
+//     그 근처에서 배경이 가장 잘 겹치는 곳으로 다듬음
+//  2) 얼굴이 없으면 배경이 가장 잘 겹치는 곳 (바꾼 부분 = 차이 큰 30%는 빼고 비교)
+//  3) 둘 다 미덥지 않으면 자르지 않음
+let reframeYunet;
+async function reframeLandmarks(bitmap) {
+  if (!window.ort) return null;
+  reframeYunet ||= window.ort.InferenceSession.create('/assets/models/yunet.onnx', { executionProviders: ['wasm'] });
+  const session = await reframeYunet;
+  const s = 640 / Math.max(bitmap.width, bitmap.height);
+  const nw = Math.max(1, Math.floor(bitmap.width * s)), nh = Math.max(1, Math.floor(bitmap.height * s));
+  const c = new OffscreenCanvas(640, 640), g = c.getContext('2d');
+  g.drawImage(bitmap, 0, 0, nw, nh);
+  const px = g.getImageData(0, 0, nw, nh).data, plane = 640 * 640, input = new Float32Array(3 * plane);
+  for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
+    const i = y * 640 + x, j = (y * nw + x) * 4;
+    input[i] = px[j + 2]; input[plane + i] = px[j + 1]; input[2 * plane + i] = px[j];   // BGR 0~255
+  }
+  const out = await session.run({ input: new window.ort.Tensor('float32', input, [1, 3, 640, 640]) });
+  let best = null, bestScore = 0.6;
+  for (const st of [8, 16, 32]) {
+    const cls = out[`cls_${st}`].data, obj = out[`obj_${st}`].data, kp = out[`kps_${st}`].data, cols = 640 / st;
+    for (let i = 0; i < cls.length; i++) {
+      const sc = Math.sqrt(Math.min(1, Math.max(0, cls[i])) * Math.min(1, Math.max(0, obj[i])));
+      if (sc > bestScore) {
+        const r = Math.floor(i / cols), col = i % cols;
+        bestScore = sc;
+        best = Array.from({ length: 10 }, (_, j) => ((kp[i * 10 + j] + (j % 2 === 0 ? col : r)) * st) / s);
+      }
+    }
+  }
+  return best;
+}
+
+function reframeFit(x, y, w, h, cx, cy, rw, rh) {
+  const k = Math.min(1, rw / w, rh / h);
+  if (k < 1) { x = cx - (cx - x) * k; y = cy - (cy - y) * k; w *= k; h *= k; }
+  x = Math.min(Math.max(x, 0), rw - w); y = Math.min(Math.max(y, 0), rh - h);
+  return { x: Math.round(x), y: Math.round(y), w: Math.round(Math.min(w, rw - x)), h: Math.round(Math.min(h, rh - y)) };
+}
+
+function reframeGray(bitmap, w, h) {
+  const c = new OffscreenCanvas(w, h), g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bitmap, 0, 0, w, h);
+  const px = g.getImageData(0, 0, w, h).data, out = new Int16Array(w * h);
+  for (let i = 0; i < out.length; i++) out[i] = (px[i * 4] * 77 + px[i * 4 + 1] * 150 + px[i * 4 + 2] * 29) >> 8;
+  return out;
+}
+
+function reframeSearch(orig, result, scales, cx, cy, win, side = 128) {
+  const k = side / Math.max(result.width, result.height);
+  const rw = Math.max(8, Math.round(result.width * k)), rh = Math.max(8, Math.round(result.height * k));
+  const r = reframeGray(result, rw, rh), aspect = orig.width / orig.height, fitW = Math.min(rw, rh * aspect);
+  const hist = new Int32Array(256);
+  let best = Infinity, rect = null;
+  for (const scale of scales) {
+    const cw = Math.max(8, Math.round(fitW * scale)), ch = Math.max(8, Math.round(cw / aspect));
+    if (cw > rw || ch > rh) continue;
+    const o = reframeGray(orig, cw, ch);
+    for (let y0 = 0; y0 <= rh - ch; y0++) for (let x0 = 0; x0 <= rw - cw; x0++) {
+      if (cx != null && (Math.abs(x0 - cx * k) > win * rw || Math.abs(y0 - cy * k) > win * rh)) continue;
+      hist.fill(0);
+      for (let y = 0; y < ch; y++) { const ro = (y0 + y) * rw + x0, oo = y * cw; for (let x = 0; x < cw; x++) hist[Math.abs(r[ro + x] - o[oo + x])]++; }
+      let left = Math.floor(cw * ch * 0.7), sum = 0, n = 0;
+      for (let d = 0; d < 256 && left > 0; d++) { const take = Math.min(hist[d], left); sum += d * take; n += take; left -= take; }
+      const score = sum / Math.max(1, n);
+      if (score < best) { best = score; rect = [x0, y0, cw, ch]; }
+    }
+  }
+  if (!rect) return null;
+  const x = Math.round(rect[0] / k), y = Math.round(rect[1] / k);
+  return { rect: { x, y, w: Math.min(result.width - x, Math.round(rect[2] / k)), h: Math.min(result.height - y, Math.round(rect[3] / k)) }, score: best };
+}
+
+async function reframeRect(orig, result) {
+  if (Math.abs(Math.log((orig.width / orig.height) / (result.width / result.height))) < 0.015) return null;   // 이미 같은 비율
+  const fitW = Math.min(result.width, result.height * orig.width / orig.height);
+  const a = await reframeLandmarks(orig).catch(() => null), b = a && await reframeLandmarks(result).catch(() => null);
+  if (a && b) {
+    let ax = 0, ay = 0, bx = 0, by = 0;
+    for (let i = 0; i < 5; i++) { ax += a[i * 2]; ay += a[i * 2 + 1]; bx += b[i * 2]; by += b[i * 2 + 1]; }
+    ax /= 5; ay /= 5; bx /= 5; by /= 5;
+    let num = 0, den = 0;
+    for (let i = 0; i < 5; i++) {
+      const px = a[i * 2] - ax, py = a[i * 2 + 1] - ay;
+      num += px * (b[i * 2] - bx) + py * (b[i * 2 + 1] - by); den += px * px + py * py;
+    }
+    const s = den >= 1 ? num / den : 0;
+    const lo = Math.min(result.width / orig.width, result.height / orig.height), hi = Math.max(result.width / orig.width, result.height / orig.height);
+    if (s >= lo * 0.7 && s <= hi * 1.4) {
+      const face = reframeFit(bx - s * ax, by - s * ay, s * orig.width, s * orig.height, bx, by, result.width, result.height);
+      const frac = face.w / fitW, scales = [];
+      for (let d = -4; d <= 4; d++) if (frac + d * 0.02 >= 0.5 && frac + d * 0.02 <= 1) scales.push(frac + d * 0.02);
+      const fine = reframeSearch(orig, result, scales, face.x, face.y, 0.1);
+      return fine && fine.score < 18 ? reframeRefine(orig, result, fine.rect, fitW) : face;
+    }
+  }
+  const whole = reframeSearch(orig, result, Array.from({ length: 11 }, (_, i) => 1 - i * 0.02));
+  return whole && whole.score < 18 ? reframeRefine(orig, result, whole.rect, fitW) : null;
+}
+
+// 2단계: 긴 변 256에서 찾은 자리 근처(크기 ±3%, 0.6%씩)를 더 촘촘히 (앱과 같음)
+function reframeRefine(orig, result, rect, fitW) {
+  const frac = rect.w / fitW, scales = [];
+  for (let d = -5; d <= 5; d++) if (frac + d * 0.006 >= 0.3 && frac + d * 0.006 <= 1) scales.push(frac + d * 0.006);
+  return reframeSearch(orig, result, scales, rect.x, rect.y, 0.025, 256)?.rect || rect;
+}
+
+/** 자른 PNG Blob, 자를 필요 없거나 못 하면 null */
+async function reframeSirayResult(taskId, origSrc, signal) {
+  const response = await apiFetch(`/api/siray-image/result/${encodeURIComponent(taskId)}`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(40000)]) : AbortSignal.timeout(40000) });
+  if (!response.ok) return null;
+  const [result, orig] = await Promise.all([createImageBitmap(await response.blob()), createImageBitmap(await (await fetch(origSrc)).blob(), { imageOrientation: 'from-image' })]);
+  const rect = await reframeRect(orig, result);
+  if (!rect || rect.w < 16 || rect.h < 16) return null;
+  console.info('[REFRAME]', `${result.width}x${result.height} →`, rect);
+  const c = new OffscreenCanvas(rect.w, rect.h);
+  c.getContext('2d').drawImage(result, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+  return c.convertToBlob({ type: 'image/png' });
+}
+
 // Seedream 5.5 (Siray): 접수(작업 ID) → 상태 조회 → 결과. 견적 단계 없음
 // 참고 이미지 있으면 i2i, 없으면 t2i (서버가 고름). 같은 요청 ID로만 다시 접수해 두 번 결제 막음
 async function runSirayEdit(prompt, images, ratio, status, { signal, onSubmitted, recoveryTaskId, loadResult } = {}) {
   signal?.throwIfAborted();
+  // 비율 '자동' + 참고 이미지: 결과가 다른 비율이면 Image 1 구도에 맞춰 자름 (이어받기는 원본을 몰라서 제외)
+  const reframeSource = !recoveryTaskId && ratio === 'auto' && images.length ? images[0] : null;
   let pending = recoveryTaskId ? { taskId: recoveryTaskId } : readSirayPending() || await sirayImageRequest('pending', undefined, signal);
   const price = images.length ? 0.02 + 0.008 * images.length : 0.02;   // Siray 1K 가격 (2026-12 기준)
   const estimate = pending ? '' : ` · 예상 비용 약 USD ${price.toFixed(3)}`;
@@ -3451,9 +3577,20 @@ async function runSirayEdit(prompt, images, ratio, status, { signal, onSubmitted
       continue;
     }
     if (task.state === 'success' && task.url) {
+      let shown = task.url, blob;
+      if (reframeSource && !fileAttempts) {
+        showStatus('원본 비율에 맞추는 중…');
+        try {
+          blob = await reframeSirayResult(pending.taskId, reframeSource, signal);
+          if (blob) shown = URL.createObjectURL(blob);
+        } catch (error) {
+          signal?.throwIfAborted();
+          console.warn('[REFRAME] 자르지 않고 그대로 보여줌', error);
+        }
+      }
       showStatus('완료 · 이미지 불러오는 중…');
       try {
-        await loadResult?.(task.url);
+        await loadResult?.(shown);
       } catch (error) {
         signal?.throwIfAborted();
         if (++fileAttempts >= 3) throw error;
@@ -3461,7 +3598,8 @@ async function runSirayEdit(prompt, images, ratio, status, { signal, onSubmitted
         continue;
       }
       localStorage.removeItem(sirayImageStorageKey);
-      return { data: { url: task.url, provider: 'siray:seedream-5.5', archiveToken: task.archiveToken } };
+      // 자른 결과는 보관함에 자른 그대로 올림 (blob), 아니면 원래처럼 서버가 결과 주소에서 보관
+      return { data: { url: shown, provider: 'siray:seedream-5.5', archiveToken: blob ? undefined : task.archiveToken, blob } };
     }
     localStorage.removeItem(sirayImageStorageKey);
     throw new Error(`이미지를 만들지 못했습니다.${task.error ? ' ' + task.error : ''}`);
@@ -3813,7 +3951,7 @@ async function generateImage(recoveryTaskId) {
     };
 
     // 서버가 data.url로 직접 주는 경우 우선 사용 (Kie / Pollinations)
-    const finalImageUrl = (responseData.data && typeof responseData.data.url === 'string' && responseData.data.url.startsWith('http'))
+    const finalImageUrl = (responseData.data && typeof responseData.data.url === 'string' && /^(https?:|blob:)/.test(responseData.data.url))
       ? responseData.data.url
       : findImageInObject(responseData.data);
 
@@ -3831,7 +3969,7 @@ async function generateImage(recoveryTaskId) {
     }
 
     const showResult = () => {
-      recordGeneratedMedia('image', finalImageUrl, responseData.data?.archiveToken);
+      recordGeneratedMedia('image', finalImageUrl, responseData.data?.archiveToken, responseData.data?.blob);
       resultImage.style.display = "block";
       const ph = document.getElementById('image-placeholder');
       if (ph) ph.style.display = "none";

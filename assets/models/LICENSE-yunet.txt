@@ -1,0 +1,6 @@
+yunet.onnx — YuNet face detector (face_detection_yunet_2023mar)
+Source: OpenCV Zoo, https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+License: MIT License — Copyright (c) 2020 Shiqi Yu
+
+Used in the browser to find 5 face points (eyes, nose, mouth corners) when cropping
+an auto-ratio Seedream result back to the original framing. Runs on the user's device.

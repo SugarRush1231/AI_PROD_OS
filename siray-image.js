@@ -45,14 +45,24 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
     async function api(path, body) {
         const headers = { Authorization: `Bearer ${sirayKey()}` };
         if (body) headers['Content-Type'] = 'application/json';
-        const response = await request(BASE + path, {
-            headers, method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined,
-            redirect: 'error', timeout: body ? 60000 : 20000
-        });
+        let response;
+        try {
+            response = await request(BASE + path, {
+                headers, method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined,
+                redirect: 'error', timeout: body ? 90000 : 20000
+            });
+        } catch (error) {
+            // 응답을 못 받음 (시간 초과·연결 끊김·리다이렉트): Koyeb 로그에서 원인 확인용
+            console.warn(`[SIRAY] ${body ? 'POST' : 'GET'} ${path.replace(/[\w-]{20,}$/, '…')} 응답 없음:`, error.type || error.code || '', String(error.message).slice(0, 200));
+            throw error;
+        }
+        const text = await response.text().catch(() => '');
         let envelope = {};
-        try { envelope = await response.json(); } catch { /* 본문 없음 */ }
+        try { envelope = JSON.parse(text); } catch { /* JSON 아님 */ }
         const ok = response.ok && (envelope.code === 'success' || envelope.code === 200) && envelope.data;
         if (ok) return envelope.data;
+        // 예상과 다른 응답: 상태·본문 앞부분만 기록 (키·사진은 안 남김)
+        console.warn(`[SIRAY] ${body ? 'POST' : 'GET'} ${path.replace(/[\w-]{20,}$/, '…')} → HTTP ${response.status}:`, text.slice(0, 300));
         const code = String(envelope.fail_code || envelope.code || response.status);
         if (response.status === 401 || response.status === 403) fail(503, 'Siray API 키를 확인해 주세요.', code);
         if (response.status === 402 || /balance|insufficient|quota/i.test(envelope.message || '')) {

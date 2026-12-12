@@ -50,12 +50,12 @@ test('Siray: owner only, i2i with references / t2i without, sizes, single submis
         calls.push({ path, options });
         assert.equal(options.headers.Authorization, 'Bearer mock-siray-key');
         assert.equal(options.redirect, 'error');
-        const ok = (data) => ({ ok: true, status: 200, json: async () => ({ code: 'success', message: '', data }) });
-        if (path === '/v1/account/balance') return { ok: true, status: 200, json: async () => ({ code: 200, message: 'OK', data: { available_balance: 4.5, frozen_balance: 0.03 } }) };
+        const ok = (data) => ({ ok: true, status: 200, text: async () => JSON.stringify({ code: 'success', message: '', data }) });
+        if (path === '/v1/account/balance') return { ok: true, status: 200, text: async () => JSON.stringify({ code: 200, message: 'OK', data: { available_balance: 4.5, frozen_balance: 0.03 } }) };
         if (path === '/v1/images/generations/async') {
-            if (createFails) return { ok: false, status: createFails, json: async () => ({ code: 'error', message: 'bad prompt' }) };
+            if (createFails) return { ok: false, status: createFails, text: async () => JSON.stringify({ code: 'error', message: 'bad prompt' }) };
             if (strictSizes && !SIZES.includes(JSON.parse(options.body).size)) {
-                return { ok: false, status: 400, json: async () => ({ code: 'error', message: 'invalid size' }) };
+                return { ok: false, status: 400, text: async () => JSON.stringify({ code: 'error', message: 'invalid size' }) };
             }
             return ok({ task_id: `img_task_${++seq}` });
         }

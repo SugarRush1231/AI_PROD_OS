@@ -27,6 +27,57 @@ const SIZE_15K_BY_RATIO = {
 };
 const TASK_ID = /^[\w.:-]{6,200}$/;
 let size15kRejected = false;   // 서버가 켜져 있는 동안 기억
+let customSizeRejected = false;  // 원본 비율 그대로의 크기(정해진 목록 밖)를 Siray가 거절한 적 있음
+
+/** data URL 이미지의 가로·세로 (PNG·JPEG·WebP·GIF). JPEG는 휴대폰 사진의 회전 정보(EXIF)까지 반영 */
+function imageSize(dataUrl) {
+    const b = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1), 'base64');
+    if (b.length > 24 && b.readUInt32BE(0) === 0x89504e47) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+    if (b.length > 10 && b.toString('ascii', 0, 3) === 'GIF') return { w: b.readUInt16LE(6), h: b.readUInt16LE(8) };
+    if (b.length > 30 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP') {
+        const kind = b.toString('ascii', 12, 16);
+        if (kind === 'VP8X') return { w: 1 + b.readUIntLE(24, 3), h: 1 + b.readUIntLE(27, 3) };
+        if (kind === 'VP8L') { const v = b.readUInt32LE(21); return { w: 1 + (v & 0x3fff), h: 1 + ((v >> 14) & 0x3fff) }; }
+        if (kind === 'VP8 ') return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff };
+        return null;
+    }
+    if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
+    let orientation = 1;
+    for (let i = 2; i + 9 < b.length;) {
+        if (b[i] !== 0xff) { i++; continue; }
+        const marker = b[i + 1], len = b.readUInt16BE(i + 2);
+        if (marker === 0xe1 && b.toString('ascii', i + 4, i + 8) === 'Exif') {   // 회전 정보
+            const t = i + 10, le = b.toString('ascii', t, t + 2) === 'II';
+            const u16 = o => le ? b.readUInt16LE(o) : b.readUInt16BE(o), u32 = o => le ? b.readUInt32LE(o) : b.readUInt32BE(o);
+            try {
+                const ifd = t + u32(t + 4);
+                for (let n = u16(ifd), e = ifd + 2; n-- > 0; e += 12) if (u16(e) === 0x0112) { orientation = u16(e + 8); break; }
+            } catch { /* 회전 정보 깨짐: 무시 */ }
+        }
+        if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+            const h = b.readUInt16BE(i + 5), w = b.readUInt16BE(i + 7);
+            return orientation >= 5 && orientation <= 8 ? { w: h, h: w } : { w, h };
+        }
+        i += 2 + len;
+    }
+    return null;
+}
+
+/** 원본 비율 그대로, 화소 수는 area 근처, 16의 배수 (너무 길쭉하면 1:3~3:1로 자름) */
+function sizeForRatio(w, h, area) {
+    const r = Math.min(3, Math.max(1 / 3, w / h));
+    const W = Math.max(256, Math.round(Math.sqrt(area * r) / 16) * 16), H = Math.max(256, Math.round(Math.sqrt(area / r) / 16) * 16);
+    return `${W}x${H}`;
+}
+
+/** 정해진 비율 중 원본과 가장 가까운 것 */
+function nearestRatio(w, h) {
+    const want = Math.log(w / h);
+    return Object.keys(SIZE_BY_RATIO).reduce((best, key) => {
+        const [a, c] = key.split(':').map(Number);
+        return Math.abs(Math.log(a / c) - want) < Math.abs(Math.log(best.split(':')[0] / best.split(':')[1]) - want) ? key : best;
+    }, '1:1');
+}
 
 // Koyeb 환경 변수 이름: SIRAY_API_KEY 또는 sirayAI (관리자가 넣은 이름)
 const sirayKey = () => (process.env.SIRAY_API_KEY || process.env.sirayAI || '').trim();
@@ -139,9 +190,17 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
             total += bytes;
         });
         if (total > MAX_IMAGE_BYTES) fail(400, '참고 이미지 전체 용량은 10 MiB 이하여야 합니다.');
-        const key = SIZE_BY_RATIO[ratio] ? ratio : '9:16';
+        // 보낼 크기 후보 (앞에서부터, Siray가 크기를 거절하면 다음으로)
+        //  - 비율 '자동'(원본 비율) + 참고 이미지: Image 1과 같은 비율 그대로 → 거절되면 가장 가까운 정해진 비율
+        //  - 정해진 비율: 1.5K → 거절되면 1K
         const try15k = process.env.SIRAY_SIZE !== '1k' && !size15kRejected;
-        let size = try15k ? SIZE_15K_BY_RATIO[key] : SIZE_BY_RATIO[key];
+        const source = !SIZE_BY_RATIO[ratio] && images.length ? imageSize(images[0]) : null;
+        const key = SIZE_BY_RATIO[ratio] ? ratio : source ? nearestRatio(source.w, source.h) : '9:16';
+        const sizes = [];
+        if (source && !customSizeRejected) sizes.push({ size: sizeForRatio(source.w, source.h, try15k ? 2359296 : 1048576), custom: true });
+        if (try15k) sizes.push({ size: SIZE_15K_BY_RATIO[key], tier15: true });
+        sizes.push({ size: SIZE_BY_RATIO[key] });
+        let size = sizes[0].size;
         const build = () => images.length
             ? { model: MODEL_I2I, prompt, images, size, output_format: 'png', background: 'auto' }
             : { model: MODEL_T2I, prompt, size, output_format: 'png', background: 'auto' };
@@ -163,16 +222,22 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
         }
         let task;
         try {
-            try {
-                task = await api('/v1/images/generations/async', build());
-            } catch (error) {
-                // 1.5K 크기를 거절(400: 접수 전 입력 거절이라 작업이 안 생기고 값도 안 나감)하면 1K로 한 번 더
-                // 응답이 끊긴 경우(502 등)는 접수됐을 수 있어서 다시 보내지 않음
-                if (!try15k || error.status !== 400) throw error;
-                console.warn('[SIRAY] 1.5K 크기 거절 → 1K로 다시 보냄', error.message);
-                size = SIZE_BY_RATIO[key];
-                task = await api('/v1/images/generations/async', build());
-                size15kRejected = true;   // 1K는 됐으니 1.5K 크기가 문제였던 것 → 이후 1K만
+            for (let i = 0; ; i++) {
+                size = sizes[i].size;
+                try {
+                    task = await api('/v1/images/generations/async', build());
+                    // 뒤 후보로 성공 = 앞 후보의 크기가 문제였던 것 → 이후엔 바로 되는 크기부터
+                    for (const tried of sizes.slice(0, i)) {
+                        if (tried.custom) customSizeRejected = true;
+                        if (tried.tier15) size15kRejected = true;
+                    }
+                    break;
+                } catch (error) {
+                    // 크기 거절(400: 접수 전 입력 거절이라 작업이 안 생기고 값도 안 나감)이면 다음 크기로
+                    // 응답이 끊긴 경우(502 등)는 접수됐을 수 있어서 절대 다시 보내지 않음
+                    if (error.status !== 400 || i === sizes.length - 1) throw error;
+                    console.warn(`[SIRAY] ${size} 거절 → ${sizes[i + 1].size}로 다시 보냄`, error.message);
+                }
             }
         } catch (error) {
             // Siray가 분명히 거절한 경우만 기록 지움 (응답이 끊긴 경우는 접수됐을 수 있어서 남김)
@@ -224,4 +289,4 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
     return router;
 }
 
-module.exports = { canUseSiray, sirayImageRouter, SIZE_BY_RATIO, SIZE_15K_BY_RATIO, MODEL_I2I, MODEL_T2I };
+module.exports = { canUseSiray, sirayImageRouter, SIZE_BY_RATIO, SIZE_15K_BY_RATIO, MODEL_I2I, MODEL_T2I, imageSize, sizeForRatio, nearestRatio };

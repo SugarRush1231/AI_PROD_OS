@@ -28,8 +28,11 @@ const SIZE_15K_BY_RATIO = {
 const TASK_ID = /^[\w-]{6,200}$/;
 let size15kRejected = false;   // 서버가 켜져 있는 동안 기억
 
+// Koyeb 환경 변수 이름: SIRAY_API_KEY 또는 sirayAI (관리자가 넣은 이름)
+const sirayKey = () => (process.env.SIRAY_API_KEY || process.env.sirayAI || '').trim();
+
 function canUseSiray(req) {
-    return Boolean(process.env.SIRAY_API_KEY && isGoogleOwner(req));
+    return Boolean(sirayKey() && isGoogleOwner(req));
 }
 
 function fail(status, message, code) {
@@ -40,7 +43,7 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
     const router = express.Router();
 
     async function api(path, body) {
-        const headers = { Authorization: `Bearer ${process.env.SIRAY_API_KEY}` };
+        const headers = { Authorization: `Bearer ${sirayKey()}` };
         if (body) headers['Content-Type'] = 'application/json';
         const response = await request(BASE + path, {
             headers, method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined,

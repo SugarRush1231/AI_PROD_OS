@@ -39,7 +39,8 @@ function memoryPool() {
 }
 
 test('Siray: owner only, i2i with references / t2i without, sizes, single submission, polling', async (t) => {
-    process.env.SIRAY_API_KEY = 'mock-siray-key';
+    delete process.env.SIRAY_API_KEY;
+    process.env.sirayAI = 'mock-siray-key';   // Koyeb에 넣은 이름
     process.env.SPICY_OWNER_GOOGLE_ID = 'owner';
     process.env.SESSION_SECRET ||= 'mock-session-secret-32-characters';
     const calls = [];

@@ -3229,7 +3229,10 @@ function initSpicyImageControls(ownerId, can = { spicy: true, siray: false }) {
     const isSpicy = ['siray', 'spicy'].includes(provider.value);
     const isSiray = provider.value === 'siray';
     document.getElementById('spicy-output-settings').hidden = !isSpicy;
-    document.getElementById('spicy-image-wallet').hidden = !isSpicy;
+    // 잔액: Seedream은 그쪽 잔액, 기본 모델은 Kie 남은 크레딧 (관리자 화면에서만 이 코드가 돎)
+    document.getElementById('spicy-image-wallet').hidden = !(isSpicy || provider.value === 'default');
+    const walletLabel = document.getElementById('spicy-wallet-label');
+    if (walletLabel) walletLabel.textContent = isSpicy ? '사용 가능 잔액' : 'Kie 남은 크레딧';
     document.getElementById('spicy-reference-count').hidden = !isSpicy;
     document.getElementById('image-reference-panel').classList.toggle('is-seedream', isSpicy);
     document.getElementById('image-engine-status').textContent = isSiray ? 'Seedream 5.5 · Siray' : isSpicy ? 'Seedream 5.5 Edit' : 'API Active';
@@ -3244,7 +3247,7 @@ function initSpicyImageControls(ownerId, can = { spicy: true, siray: false }) {
     if (isSpicy) {
       refreshSpicyBalance();
       resumeSpicyImage();
-    }
+    } else if (provider.value === 'default') refreshSpicyBalance();
   });
   document.addEventListener('visibilitychange', resumeSpicyImage);
   window.addEventListener('online', resumeSpicyImage);
@@ -3305,6 +3308,14 @@ async function refreshSpicyBalance() {
   const balance = document.getElementById('spicy-image-balance');
   const prepaidBalance = document.getElementById('spicy-prepaid-balance');
   try {
+    if (document.getElementById('image-provider')?.value === 'default') {
+      const response = await apiFetch('/api/kie-credit', { signal: AbortSignal.timeout(20000) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Kie 크레딧을 확인하지 못했어요.');
+      balance.textContent = `${Number(data.credits).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} 크레딧`;
+      prepaidBalance.hidden = true;
+      return;
+    }
     if (document.getElementById('image-provider')?.value === 'siray') {
       const { available } = await sirayImageRequest('balance');
       balance.textContent = `USD ${Number(available).toFixed(2)}`;
@@ -4017,7 +4028,7 @@ async function generateImage(recoveryTaskId) {
     clearTimeout(timeoutId);
     stop.hidden = true;
     stop.onclick = null;
-    if (useSpicy) refreshSpicyBalance();
+    if (useSpicy || document.getElementById('spicy-image-wallet')?.hidden === false) refreshSpicyBalance();
     providerSelect.disabled = false;
     btn.innerHTML = orgBtnText;
     btn.disabled = false;

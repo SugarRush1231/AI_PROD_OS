@@ -287,6 +287,27 @@ app.use('/api/siray-image', (req, res, next) => {
     if (!canUseSiray(req)) return res.status(403).json({ error: '소유자 계정에서만 사용할 수 있습니다.' });
     next();
 }, express.json({ limit: '14mb' }), sirayImageRouter(undefined, { pool, generationQuota }));
+// Kie(기본 모델) 남은 크레딧: 서버 전체가 같이 쓰는 키라 관리자에게만
+app.get('/api/kie-credit', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!isGoogleOwner(req)) return res.status(403).json({ error: '소유자 계정에서만 볼 수 있습니다.' });
+    if (!process.env.KIE_API_KEY) return res.status(503).json({ error: 'KIE_API_KEY가 설정되지 않았습니다.' });
+    try {
+        const response = await fetch('https://api.kie.ai/api/v1/chat/credit', {
+            headers: { Authorization: `Bearer ${process.env.KIE_API_KEY}` }, redirect: 'error', timeout: 15000
+        });
+        const body = await response.json().catch(() => ({}));
+        const credits = Number(body?.data);
+        if (!response.ok || !Number.isFinite(credits)) {
+            console.warn('[KIE] 크레딧 조회 실패', response.status, JSON.stringify(body).slice(0, 200));
+            return res.status(502).json({ error: 'Kie 크레딧을 확인하지 못했어요.' });
+        }
+        res.json({ credits });
+    } catch (error) {
+        console.warn('[KIE] 크레딧 조회 실패', error.message);
+        res.status(502).json({ error: 'Kie 크레딧을 확인하지 못했어요.' });
+    }
+});
 app.use('/api/video/create', ensurePaidAccess, express.json({ limit: '32mb' }));
 app.use('/api/image-to-prompt', express.json({ limit: '8mb' }));   // 사진 1장(줄여서 보냄)
 app.use('/api/reference-edit-prompt', express.json({ limit: '12mb' }));   // 사진 2장(줄여서 보냄)

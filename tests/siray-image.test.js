@@ -209,3 +209,26 @@ test('web: Siray is the owner default when available, SpicyAPI stays selectable'
     assert.equal(spicyOnly.provider.value, 'spicy');
     assert.deepEqual(spicyOnly.provider.options.map(o => o.value), ['spicy', 'default']);
 });
+
+test('Siray: accepts small differences from the documented response shape', async (t) => {
+    process.env.sirayAI = 'mock-siray-key';
+    process.env.SPICY_OWNER_GOOGLE_ID = 'owner';
+    process.env.SESSION_SECRET ||= 'mock-session-secret-32-characters';
+    const mockFetch = async (url, options) => {
+        const path = new URL(url).pathname;
+        if (path === '/v1/images/generations/async') return { ok: true, status: 200, text: async () => JSON.stringify({ code: 200, data: { id: 'task:abc.123' } }) };
+        return { ok: true, status: 200, text: async () => JSON.stringify({ code: 'success', data: { task_id: 'task:abc.123', status: 'success', outputs: [{ url: 'https://cdn.siray.invalid/a.png' }] } }) };
+    };
+    const app = express();
+    app.use(express.json(), (req, res, next) => { req.isAuthenticated = () => true; req.user = { provider: 'google', id: 'owner' }; next(); },
+        sirayImageRouter(mockFetch, { pool: memoryPool() }));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => server.close());
+    const base = `http://127.0.0.1:${server.address().port}/`;
+    const created = await (await fetch(base + 'create', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: 'x', requestId: 'req-shape-1' }) })).json();
+    assert.equal(created.taskId, 'task:abc.123');
+    const done = await (await fetch(base + 'task/' + encodeURIComponent(created.taskId))).json();
+    assert.deepEqual([done.state, done.url], ['success', 'https://cdn.siray.invalid/a.png']);
+});

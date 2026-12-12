@@ -25,7 +25,7 @@ const SIZE_15K_BY_RATIO = {
     '1:1': '1536x1536', '4:3': '1776x1328', '3:4': '1328x1776', '16:9': '2112x1184', '9:16': '1184x2112',
     '3:2': '1872x1248', '2:3': '1248x1872', '21:9': '2352x1008'
 };
-const TASK_ID = /^[\w-]{6,200}$/;
+const TASK_ID = /^[\w.:-]{6,200}$/;
 let size15kRejected = false;   // 서버가 켜져 있는 동안 기억
 
 // Koyeb 환경 변수 이름: SIRAY_API_KEY 또는 sirayAI (관리자가 넣은 이름)
@@ -59,8 +59,11 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
         const text = await response.text().catch(() => '');
         let envelope = {};
         try { envelope = JSON.parse(text); } catch { /* JSON 아님 */ }
-        const ok = response.ok && (envelope.code === 'success' || envelope.code === 200) && envelope.data;
+        // 문서는 { code: 'success', data } 지만 실제 응답이 조금 달라도 받음 (code 200·'200'·0, 대소문자)
+        const codeText = String(envelope.code ?? '').toLowerCase();
+        const ok = response.ok && ['success', '200', '0', 'ok'].includes(codeText) && envelope.data;
         if (ok) return envelope.data;
+        if (response.ok && !envelope.code && (envelope.task_id || envelope.taskId || envelope.id)) return envelope;
         // 예상과 다른 응답: 상태·본문 앞부분만 기록 (키·사진은 안 남김)
         console.warn(`[SIRAY] ${body ? 'POST' : 'GET'} ${path.replace(/[\w-]{20,}$/, '…')} → HTTP ${response.status}:`, text.slice(0, 300));
         const code = String(envelope.fail_code || envelope.code || response.status);
@@ -178,7 +181,12 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
             }
             throw error;
         }
-        if (!TASK_ID.test(task.task_id || '')) fail(502, '작업 접수 상태를 확인할 수 없습니다.');
+        const taskId = String(task.task_id ?? task.taskId ?? task.id ?? '');
+        if (!TASK_ID.test(taskId)) {
+            console.warn('[SIRAY] 접수 응답에서 작업 번호를 못 찾음:', JSON.stringify(task).slice(0, 300));
+            fail(502, '작업 접수 상태를 확인할 수 없습니다.');
+        }
+        task.task_id = taskId;
         if (pool) await pool.query('UPDATE siray_operations SET task_id = $3 WHERE user_id = $1 AND request_id = $2',
             [req.user.id, requestId, task.task_id]);
         return { taskId: task.task_id, size };
@@ -191,13 +199,20 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
             if (!rows[0]) fail(404, 'Seedream 작업을 찾을 수 없습니다.');
         }
         const task = await api(`/v1/images/generations/async/${encodeURIComponent(req.params.id)}`);
-        const state = task.status === 'SUCCESS' ? 'success' : task.status === 'FAILURE' ? 'fail'
-            : task.status === 'IN_PROGRESS' ? 'running' : 'queued';
+        const st = String(task.status || '').toUpperCase();
+        const state = ['SUCCESS', 'SUCCEEDED', 'COMPLETED'].includes(st) ? 'success'
+            : ['FAILURE', 'FAILED', 'ERROR', 'CANCELLED'].includes(st) ? 'fail'
+            : ['IN_PROGRESS', 'RUNNING', 'PROCESSING'].includes(st) ? 'running' : 'queued';
+        if (!['SUCCESS', 'FAILURE', 'IN_PROGRESS', 'QUEUED', 'SUBMITTED', 'NOT_START'].includes(st)) {
+            console.warn('[SIRAY] 처음 보는 작업 상태:', JSON.stringify(task).slice(0, 300));
+        }
         if (pool && (state === 'success' || state === 'fail')) {
             await pool.query('UPDATE siray_operations SET finished_at = NOW() WHERE user_id = $1 AND task_id = $2 AND finished_at IS NULL',
                 [req.user.id, req.params.id]);
         }
-        const url = (task.outputs || []).find(item => typeof item === 'string' && /^https:\/\//.test(item));
+        const outputs = [...(task.outputs || []), ...(task.outputs_metadata || []), task.output, task.url].flat()
+            .map(item => typeof item === 'string' ? item : item?.url);
+        const url = outputs.find(item => typeof item === 'string' && /^https:\/\//.test(item));
         if (state === 'success' && !url) fail(502, '결과 이미지 주소를 받지 못했습니다.');
         return {
             state, progress: task.progress,

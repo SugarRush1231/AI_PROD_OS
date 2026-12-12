@@ -18,7 +18,15 @@ const SIZE_BY_RATIO = {
     '1:1': '1024x1024', '4:3': '1152x864', '3:4': '864x1152', '16:9': '1424x800', '9:16': '800x1424',
     '3:2': '1248x832', '2:3': '832x1248', '21:9': '1568x672'
 };
+// 1.5K: Siray 콘솔 가격표상 1K와 같은 $0.02 (2026-12-12 확인). 공개 API 문서의 크기 목록엔 없어서
+// 먼저 1.5K로 보내 보고, 크기를 거절하면 1K로 다시 보내고 이후엔 1K만 씀 (거절은 생성이 아니라 이미지 값이 안 나감)
+// 약 236~250만 화소, 16의 배수
+const SIZE_15K_BY_RATIO = {
+    '1:1': '1536x1536', '4:3': '1776x1328', '3:4': '1328x1776', '16:9': '2112x1184', '9:16': '1184x2112',
+    '3:2': '1872x1248', '2:3': '1248x1872', '21:9': '2352x1008'
+};
 const TASK_ID = /^[\w-]{6,200}$/;
+let size15kRejected = false;   // 서버가 켜져 있는 동안 기억
 
 function canUseSiray(req) {
     return Boolean(process.env.SIRAY_API_KEY && isGoogleOwner(req));
@@ -115,8 +123,10 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
             total += bytes;
         });
         if (total > MAX_IMAGE_BYTES) fail(400, '참고 이미지 전체 용량은 10 MiB 이하여야 합니다.');
-        const size = SIZE_BY_RATIO[ratio] || SIZE_BY_RATIO['9:16'];
-        const input = images.length
+        const key = SIZE_BY_RATIO[ratio] ? ratio : '9:16';
+        const try15k = process.env.SIRAY_SIZE !== '1k' && !size15kRejected;
+        let size = try15k ? SIZE_15K_BY_RATIO[key] : SIZE_BY_RATIO[key];
+        const build = () => images.length
             ? { model: MODEL_I2I, prompt, images, size, output_format: 'png', background: 'auto' }
             : { model: MODEL_T2I, prompt, size, output_format: 'png', background: 'auto' };
 
@@ -129,16 +139,25 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
                 const { rows } = await pool.query(`SELECT task_id, created_at FROM siray_operations
                     WHERE user_id = $1 AND request_id = $2`, [req.user.id, requestId]);
                 if (rows[0]?.task_id) return { taskId: rows[0].task_id, size };
-                // 접수 응답을 못 받은 요청: 2분 동안은 다시 보내지 않음 (Siray에 이미 들어갔을 수 있음)
-                if (rows[0] && Date.now() - new Date(rows[0].created_at).getTime() < 2 * 60 * 1000) {
-                    fail(409, '같은 요청의 접수를 확인하는 중이에요. 잠시 뒤 다시 확인해 주세요.', 'duplicate_pending');
-                }
-                await pool.query('UPDATE siray_operations SET created_at = NOW() WHERE user_id = $1 AND request_id = $2', [req.user.id, requestId]);
+                // 접수 응답을 못 받은 요청은 절대 다시 보내지 않음: Siray는 중복 접수를 막아 주지 않아서
+                // 다시 보내면 이미 접수된 경우 한 장 값이 또 나감. 새로 만들지는 사람이 직접 정함
+                fail(409, '이전 요청의 접수 여부를 확인하지 못했어요. 비용이 두 번 나가지 않게 자동으로 다시 보내지 않았어요. ' +
+                    'Siray 콘솔에서 이전 요청이 접수됐는지 확인한 뒤, 필요하면 다시 생성해 주세요.', 'unconfirmed');
             }
         }
         let task;
         try {
-            task = await api('/v1/images/generations/async', input);
+            try {
+                task = await api('/v1/images/generations/async', build());
+            } catch (error) {
+                // 1.5K 크기를 거절(400: 접수 전 입력 거절이라 작업이 안 생기고 값도 안 나감)하면 1K로 한 번 더
+                // 응답이 끊긴 경우(502 등)는 접수됐을 수 있어서 다시 보내지 않음
+                if (!try15k || error.status !== 400) throw error;
+                console.warn('[SIRAY] 1.5K 크기 거절 → 1K로 다시 보냄', error.message);
+                size = SIZE_BY_RATIO[key];
+                task = await api('/v1/images/generations/async', build());
+                size15kRejected = true;   // 1K는 됐으니 1.5K 크기가 문제였던 것 → 이후 1K만
+            }
         } catch (error) {
             // Siray가 분명히 거절한 경우만 기록 지움 (응답이 끊긴 경우는 접수됐을 수 있어서 남김)
             if (pool && error.status && error.status !== 502) {
@@ -177,4 +196,4 @@ function sirayImageRouter(request = fetch, { pool, generationQuota } = {}) {
     return router;
 }
 
-module.exports = { canUseSiray, sirayImageRouter, SIZE_BY_RATIO, MODEL_I2I, MODEL_T2I };
+module.exports = { canUseSiray, sirayImageRouter, SIZE_BY_RATIO, SIZE_15K_BY_RATIO, MODEL_I2I, MODEL_T2I };

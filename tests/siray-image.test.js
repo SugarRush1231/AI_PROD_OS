@@ -2,6 +2,8 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const express = require('express');
 const { sirayImageRouter, MODEL_I2I, MODEL_T2I } = require('../siray-image');
+const SIZES = ['1024x1024', '1152x864', '864x1152', '1424x800', '800x1424', '1248x832', '832x1248', '1568x672',
+    '2048x2048', '2368x1776', '1776x2368', '2816x1584', '1584x2816', '2496x1664', '1664x2496', '3136x1344'];
 
 // 메모리로 흉내 낸 DB (siray_operations만)
 function memoryPool() {
@@ -41,7 +43,7 @@ test('Siray: owner only, i2i with references / t2i without, sizes, single submis
     process.env.SPICY_OWNER_GOOGLE_ID = 'owner';
     process.env.SESSION_SECRET ||= 'mock-session-secret-32-characters';
     const calls = [];
-    let status = 'IN_PROGRESS', createFails = null, seq = 0;
+    let status = 'IN_PROGRESS', createFails = null, seq = 0, strictSizes = false;
     const mockFetch = async (url, options) => {
         const path = new URL(url).pathname;
         calls.push({ path, options });
@@ -51,6 +53,9 @@ test('Siray: owner only, i2i with references / t2i without, sizes, single submis
         if (path === '/v1/account/balance') return { ok: true, status: 200, json: async () => ({ code: 200, message: 'OK', data: { available_balance: 4.5, frozen_balance: 0.03 } }) };
         if (path === '/v1/images/generations/async') {
             if (createFails) return { ok: false, status: createFails, json: async () => ({ code: 'error', message: 'bad prompt' }) };
+            if (strictSizes && !SIZES.includes(JSON.parse(options.body).size)) {
+                return { ok: false, status: 400, json: async () => ({ code: 'error', message: 'invalid size' }) };
+            }
             return ok({ task_id: `img_task_${++seq}` });
         }
         if (path.startsWith('/v1/images/generations/async/')) return ok({
@@ -95,18 +100,24 @@ test('Siray: owner only, i2i with references / t2i without, sizes, single submis
 
     // 참고 이미지 있음 → i2i, 비율 → 정해진 크기, @image N → Image N
     const first = await (await call('create', { body: { prompt: 'Combine @image 1 and @image 2', images, ratio: '3:4', requestId: 'req-00000001' } })).json();
-    assert.deepEqual(first, { taskId: 'img_task_1', size: '864x1152' });
+    // 먼저 1.5K (1K와 같은 값)
+    assert.deepEqual(first, { taskId: 'img_task_1', size: '1328x1776' });
     const sent = JSON.parse(calls.at(-1).options.body);
-    assert.deepEqual(sent, { model: MODEL_I2I, prompt: 'Combine Image 1 and Image 2', images, size: '864x1152', output_format: 'png', background: 'auto' });
+    assert.deepEqual(sent, { model: MODEL_I2I, prompt: 'Combine Image 1 and Image 2', images, size: '1328x1776', output_format: 'png', background: 'auto' });
 
     // 같은 요청 ID를 다시 보내면 새로 접수하지 않고 같은 작업
     const before = calls.length;
     assert.deepEqual(await (await call('create', { body: { prompt: 'Combine @image 1 and @image 2', images, ratio: '3:4', requestId: 'req-00000001' } })).json(),
-        { taskId: 'img_task_1', size: '864x1152' });
+        { taskId: 'img_task_1', size: '1328x1776' });
     assert.equal(calls.length, before);
 
+    // Siray가 1.5K 크기를 거절하면: 같은 요청을 1K로 한 번 더 (거절은 접수 전이라 작업·비용 없음), 이후엔 1K만
     // 참고 이미지 없음 → t2i, 모르는 비율은 9:16
-    await call('create', { body: { prompt: 'A cat', ratio: 'auto', requestId: 'req-00000002' } });
+    strictSizes = true;
+    const n0 = calls.length;
+    assert.deepEqual(await (await call('create', { body: { prompt: 'A cat', ratio: 'auto', requestId: 'req-00000002' } })).json(),
+        { taskId: 'img_task_2', size: '800x1424' });
+    assert.deepEqual(calls.slice(n0).map(c => JSON.parse(c.options.body).size), ['1184x2112', '800x1424']);
     assert.deepEqual(JSON.parse(calls.at(-1).options.body), { model: MODEL_T2I, prompt: 'A cat', size: '800x1424', output_format: 'png', background: 'auto' });
 
     // Siray가 거절 → 기록 지움 (같은 ID로 다시 보낼 수 있음)
@@ -115,20 +126,29 @@ test('Siray: owner only, i2i with references / t2i without, sizes, single submis
     assert.equal(rejected.status, 400);
     assert.match((await rejected.json()).error, /bad prompt/);
     assert.equal(pool.rows.has('owner|req-00000003'), false);
-    // 응답이 끊김(502) → 기록 남김, 2분 안엔 다시 접수 안 함
-    createFails = 502;
-    assert.equal((await call('create', { body: { prompt: 'lost', requestId: 'req-00000004' } })).status, 502);
+    // 이후 요청은 처음부터 1K
     createFails = null;
+    const n1 = calls.length;
+    await call('create', { body: { prompt: 'A dog', ratio: '1:1', requestId: 'req-00000005' } });
+    assert.deepEqual(calls.slice(n1).map(c => JSON.parse(c.options.body).size), ['1024x1024']);
+    // 응답이 끊김(502) → Siray에 접수됐을 수 있음: 1K로 다시 보내지도 않고, 같은 요청은 시간이 지나도 절대 다시 안 보냄
+    createFails = 502;
+    const n2 = calls.length;
+    assert.equal((await call('create', { body: { prompt: 'lost', requestId: 'req-00000004' } })).status, 502);
+    assert.equal(calls.length, n2 + 1);
+    createFails = null;
+    pool.rows.get('owner|req-00000004').created_at = new Date(Date.now() - 24 * 60 * 60 * 1000);   // 하루 지나도
     const n = calls.length;
     const dup = await call('create', { body: { prompt: 'lost', requestId: 'req-00000004' } });
     assert.equal(dup.status, 409);
+    assert.equal((await dup.json()).code, 'unconfirmed');
     assert.equal(calls.length, n);
 
     // 요청 ID로 찾기 (접수 응답이 끊겼을 때)
     assert.deepEqual(await (await call('pending?requestId=req-00000001')).json(), { taskId: 'img_task_1' });
     assert.equal(await (await call('pending?requestId=req-00000004')).json(), null);
     // 진행 중 → 이어받기 목록에 있음
-    assert.deepEqual(await (await call('pending')).json(), { taskId: 'img_task_2' });
+    assert.deepEqual(await (await call('pending')).json(), { taskId: 'img_task_3' });
     assert.deepEqual(await (await call('task/img_task_1')).json(), { state: 'running', progress: '40%' });
     // 다른 사람 작업 ID는 못 봄
     assert.equal((await call('task/img_task_999')).status, 404);
@@ -137,8 +157,10 @@ test('Siray: owner only, i2i with references / t2i without, sizes, single submis
     assert.equal(done.state, 'success');
     assert.equal(done.url, 'https://api.siray.ai/redirect/result');
     status = 'FAILURE';
-    const failed = await (await call('task/img_task_2')).json();
-    assert.deepEqual([failed.state, failed.error], ['fail', 'content rejected']);
+    for (const id of ['img_task_2', 'img_task_3']) {
+        const failed = await (await call('task/' + id)).json();
+        assert.deepEqual([failed.state, failed.error], ['fail', 'content rejected']);
+    }
     assert.equal(await (await call('pending')).json(), null);
 });
 

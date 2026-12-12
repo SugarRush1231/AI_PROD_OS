@@ -3420,7 +3420,9 @@ async function runSirayEdit(prompt, images, ratio, status, { signal, onSubmitted
       }, signal);
       pending = { taskId: created.taskId };
     } catch (error) {
-      if ([400, 402, 403].includes(error.status)) localStorage.removeItem(sirayImageStorageKey);
+      // 거절됐거나(400·402·403) 접수 여부를 모르는 요청(unconfirmed)은 기록을 지움 → 다음 생성은 사람이 누른 새 요청
+      // 응답이 끊긴 경우만 같은 요청 ID를 남김: 다시 누르면 서버가 이미 받은 작업을 돌려주고, 새로 접수하지 않음
+      if ([400, 402, 403].includes(error.status) || error.code === 'unconfirmed') localStorage.removeItem(sirayImageStorageKey);
       throw error;
     }
   }

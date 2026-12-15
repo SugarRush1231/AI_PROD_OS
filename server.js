@@ -271,6 +271,11 @@ const generationQuotaAll = quota(pool, 'generation', 1440, 60);
 // 관리자(소유자 구글 계정)는 하루 생성 횟수 제한 없음: 비용은 SpicyAPI 키 지출 한도·Kie 충전 크레딧이 따로 막음.
 // 1분 120번(accountApiQuota) 제한은 관리자도 그대로 (앱이 잘못 반복 요청하는 경우 대비)
 const generationQuota = (req, res, next) => isGoogleOwner(req) ? next() : generationQuotaAll(req, res, next);
+// 기본 모델(Kie) 이미지: 로그인한 일반 계정도 쓰되 하루 개수 제한 (Koyeb KIE_DAILY_LIMIT, 기본 10장). 관리자는 제한 없음
+const KIE_DAILY_LIMIT = Math.max(0, Number.parseInt(process.env.KIE_DAILY_LIMIT || '10', 10) || 0);
+const kieImageQuotaAll = quota(pool, 'kie-image', 1440, KIE_DAILY_LIMIT,
+    `오늘 만들 수 있는 이미지 ${KIE_DAILY_LIMIT}장을 다 썼어요. 내일 다시 만들 수 있어요.`);
+const kieImageQuota = (req, res, next) => isGoogleOwner(req) ? next() : kieImageQuotaAll(req, res, next);
 app.use('/api', apiLimiter, (req, res, next) => {
     if (req.user) return accountApiQuota(req, res, next);
     next();
@@ -1293,7 +1298,7 @@ async function generateWithKie(apiKey, prompt, aspectRatio, onStatus) {
     throw new Error('Kie 생성 시간 초과');
 }
 
-app.post('/api/generate-image', ensureAuthenticated, strictAiLimiter, generationQuota, async (req, res, next) => {
+app.post('/api/generate-image', ensureAuthenticated, strictAiLimiter, generationQuota, kieImageQuota, async (req, res, next) => {
     // Existing clients receive JSON. The Studio opts into status events on the same request.
     const stream = req.get('Accept') === 'application/x-ndjson';
     const report = (provider, state) => {
@@ -1317,7 +1322,8 @@ app.post('/api/generate-image', ensureAuthenticated, strictAiLimiter, generation
             return res.status(503).json({ error: '영상 생성은 현재 일시 중단 상태입니다. (인프라 비용 절감)' });
         }
 
-        // 🖼️ 이미지 생성 1순위: Kie.ai z-image (약 0.8크레딧/장) → 실패/키 없음 시 2순위: Pollinations(무료)
+        // 🖼️ 이미지 생성: Kie.ai z-image (약 0.8크레딧/장)만 씀. 로그인한 모든 계정, 일반 계정은 하루 개수 제한(kieImageQuota)
+        // 무료 엔진(Pollinations)은 뺌: 로그인 없는 무료 사용이 막혀 "한도 초과" 안내 그림을 결과처럼 돌려줌 (2026-12-15)
         const kieRatioMap = { '1:1': '1:1', '4:3': '4:3', '3:4': '3:4', '16:9': '16:9', '9:16': '9:16', '21:9': '16:9' };
         // Auto: 프롬프트 내용으로 비율 추정 (풍경→가로, 전신/세로→9:16, 제품·아이콘→정사각, 그 외 인물→3:4)
         if (!aspect_ratio || aspect_ratio === 'auto') {
@@ -1328,30 +1334,16 @@ app.post('/api/generate-image', ensureAuthenticated, strictAiLimiter, generation
             else aspect_ratio = '3:4';
         }
         const kieKey = process.env.KIE_API_KEY;
-        let fallbackReason = !kieKey ? 'KIE_API_KEY 미설정' : (!canUsePaid(req) ? '승인되지 않은 계정 (무료 엔진 사용)' : null);
-        if (kieKey && canUsePaid(req)) {
-            try {
-                report('kie', 'submitting');
-                const kieUrl = await generateWithKie(kieKey, String(prompt).slice(0, 1000), kieRatioMap[aspect_ratio] || '1:1', state => report('kie', state));
-                return reply(200, { data: { url: kieUrl, provider: 'kie:z-image',
-                    archiveToken: archiveSource(req.user, 'image', kieUrl) } });
-            } catch (kieErr) {
-                console.warn('[KIE_FALLBACK] Kie 실패 → Pollinations로 전환:', kieErr.message);
-                fallbackReason = `Kie 실패: ${kieErr.message}`.slice(0, 300);
-            }
+        if (!kieKey) return reply(503, { error: '이미지 생성 키(KIE_API_KEY)가 설정되지 않았습니다.' });
+        try {
+            report('kie', 'submitting');
+            const kieUrl = await generateWithKie(kieKey, String(prompt).slice(0, 1000), kieRatioMap[aspect_ratio] || '1:1', state => report('kie', state));
+            return reply(200, { data: { url: kieUrl, provider: 'kie:z-image',
+                archiveToken: archiveSource(req.user, 'image', kieUrl) } });
+        } catch (kieErr) {
+            console.warn('[KIE] 이미지 생성 실패:', kieErr.message);
+            return reply(502, { error: `이미지를 만들지 못했어요. 잠시 후 다시 시도해 주세요. (${String(kieErr.message).slice(0, 160)})` });
         }
-
-        const sizeMap = {
-            '1:1': [1024, 1024], '16:9': [1344, 768], '9:16': [768, 1344],
-            '3:4': [896, 1152], '4:3': [1152, 896], '21:9': [1536, 640]
-        };
-        const [width, height] = sizeMap[aspect_ratio] || [1024, 1024];
-        const seed = Math.floor(Math.random() * 1e9);
-        const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(String(prompt).slice(0, 1500))}`
-            + `?width=${width}&height=${height}&seed=${seed}&model=flux&nologo=true&private=true`;   // private: Pollinations 공개 피드에 안 올라가게;
-
-        reply(200, { data: { url, provider: 'pollinations', fallbackReason,
-            archiveToken: archiveSource(req.user, 'image', url) } });
     } catch (error) {
         console.error('[IMAGE_GEN_ERROR]', error.message);
         reply(500, { error: '이미지 생성 요청에 실패했습니다.' });

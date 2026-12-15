@@ -69,7 +69,7 @@ function requireCsrf(req, res, next) {
     next();
 }
 
-function quota(pool, bucket, minutes, max) {
+function quota(pool, bucket, minutes, max, message = '계정의 API 사용량 한도에 도달했습니다.') {
     return async (req, res, next) => {
         try {
             const { rows } = await pool.query(`
@@ -79,7 +79,7 @@ function quota(pool, bucket, minutes, max) {
                 WHERE api_usage.count < $4
                 RETURNING count
             `, [req.user.id, bucket, minutes * 60, max]);
-            if (!rows.length) return res.status(429).json({ error: '계정의 API 사용량 한도에 도달했습니다.' });
+            if (!rows.length) return res.status(429).json({ error: typeof message === 'function' ? message() : message, code: 'quota_' + bucket });
             next();
         } catch (error) {
             next(error);

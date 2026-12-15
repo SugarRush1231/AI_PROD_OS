@@ -14,7 +14,7 @@ test('Kie image status reports provider states and preserves plain JSON clients'
     const url = 'https://mock.invalid/kie-result.png';
     const context = vm.createContext({
         app: { post: (_, ...handlers) => { route = handlers.at(-1); } },
-        ensureAuthenticated() {}, strictAiLimiter() {}, generationQuota() {},
+        ensureAuthenticated() {}, strictAiLimiter() {}, generationQuota() {}, kieImageQuota() {},
         canUsePaid: () => true,
         archiveSource: () => 'mock-archive-token',
         process: { env: { KIE_API_KEY: 'mock-key' } },

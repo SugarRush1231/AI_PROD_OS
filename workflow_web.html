@@ -1080,7 +1080,14 @@
               style="height: 180px; font-size: 0.95rem; line-height: 1.6; background: var(--input-bg); border: 1px solid var(--border-strong);"></textarea>
 
             <div class="studio-action-bar"
-              style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 4px;">
+              style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-top: 4px;">
+              <div class="param-group">
+                <label for="videoModelInput" style="display: block; font-size: 0.75rem; color: var(--fg-muted); margin-bottom: 6px;">영상 모델</label>
+                <select id="videoModelInput" class="lab-select" style="width: 100%; height: 36px;">
+                  <option value="grok" selected>Grok Imagine (기본)</option>
+                  <option value="seedance-2-mini">Seedance 2 Mini</option>
+                </select>
+              </div>
               <div class="param-group">
                 <label style="display: block; font-size: 0.75rem; color: var(--fg-muted); margin-bottom: 6px;">영상 길이
                   (Duration)</label>

@@ -4166,7 +4166,8 @@ async function generateVideo() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: promptInput.value.trim(), images: videoRefImages.slice(0, VIDEO_REF_MAX),
-          duration: durationInput.value, resolution: modeInput.value })
+          duration: durationInput.value, resolution: modeInput.value,
+          model: document.getElementById('videoModelInput')?.value || 'grok' })
       });
       const created = await createRes.json();
       if (!createRes.ok) throw new Error(created.error || '영상 작업 접수 여부를 확인할 수 없습니다.');

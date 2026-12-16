@@ -1360,6 +1360,8 @@ const videoStatusLimiter = rateLimit({
     message: { error: '상태 조회가 너무 잦습니다. 잠시 후 다시 시도해 주세요.' }
 });
 
+const { seedanceMiniInput } = require('./video-models');
+
 async function uploadImageToKie(apiKey, dataOrBase64) {
     const base64Data = dataOrBase64.startsWith('data:') ? dataOrBase64 : `data:image/png;base64,${dataOrBase64}`;
     const upRes = await fetch('https://kieai.redpandaai.co/api/file-base64-upload', {
@@ -1379,6 +1381,7 @@ app.post('/api/video/create', ensurePaidAccess, strictAiLimiter, generationQuota
         if (!apiKey) return res.status(503).json({ error: '영상 생성 키(KIE_API_KEY)가 설정되지 않았습니다.' });
 
         const { prompt, image, images, duration, resolution, aspect_ratio } = req.body;
+        const videoModel = req.body.model === 'seedance-2-mini' ? 'seedance-2-mini' : 'grok';
         if (!prompt || typeof prompt !== 'string') return res.status(400).json({ error: '영상 프롬프트가 필요합니다.' });
 
         // 🎬 Grok Imagine (Kie): Seedance Lite가 계속 Internal Error라 교체. 480p·6초 기본(최저가)
@@ -1398,9 +1401,16 @@ app.post('/api/video/create', ensurePaidAccess, strictAiLimiter, generationQuota
             }
         }
         input.prompt = prompt.replace(/@image\s*(\d+)\b/gi, '@image$1').slice(0, 2000);
-        if (refs.length) {
-            input.image_urls = [];
-            for (const ref of refs) input.image_urls.push(ref.startsWith('http') ? ref : await uploadImageToKie(apiKey, ref));
+        const refUrls = [];
+        for (const ref of refs) refUrls.push(ref.startsWith('http') ? ref : await uploadImageToKie(apiKey, ref));
+        if (videoModel === 'seedance-2-mini') {
+            // 🎬 Seedance 2.0 Mini (Kie): 480p 초당 2.4크레딧(소리 끔 기준). 소리는 기본이 켜짐이라 명시적으로 끔
+            model = 'bytedance/seedance-2-mini';
+            Object.assign(input, seedanceMiniInput({ prompt: input.prompt, duration: input.duration,
+                resolution: input.resolution, aspect_ratio, refUrls }));
+            delete input.mode;
+        } else if (refUrls.length) {
+            input.image_urls = refUrls;
             model = 'grok-imagine/image-to-video';   // 영상 비율은 (첫) 이미지 비율을 따름
         } else {
             input.aspect_ratio = ['16:9', '9:16', '1:1', '2:3', '3:2'].includes(aspect_ratio) ? aspect_ratio : '9:16';
@@ -1420,7 +1430,7 @@ app.post('/api/video/create', ensurePaidAccess, strictAiLimiter, generationQuota
         }
         await pool.query('INSERT INTO video_tasks (task_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
             [created.data.taskId, req.user.id]);
-        console.log(`[VIDEO] task ${created.data.taskId} (${model}, ${input.resolution}, ${input.duration}s, refs ${input.image_urls ? input.image_urls.length : 0})`);
+        console.log(`[VIDEO] task ${created.data.taskId} (${model}, ${input.resolution}, ${input.duration}s, refs ${refUrls.length})`);
         res.json({ taskId: created.data.taskId, model });
     } catch (err) {
         console.error('[VIDEO_CREATE_ERROR]', err.message);

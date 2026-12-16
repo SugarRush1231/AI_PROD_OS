@@ -17,4 +17,15 @@ function seedanceMiniInput({ prompt, duration, resolution, aspect_ratio, refUrls
     return input;
 }
 
-module.exports = { seedanceMiniInput };
+// Autopilot 기준 사진: 브라우저가 줄여 보낸 data URL(약 8MB 이하) 또는 앞서 Kie에 올려 돌려받은 주소만 허용
+const KIE_UPLOAD_HOSTS = ['redpandaai.co', 'aiquickdraw.com', 'kie.ai'];
+function isReferenceImage(value) {
+    if (typeof value !== 'string') return false;
+    if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) return value.length <= 8 * 1024 * 1024;
+    let url;
+    try { url = new URL(value); } catch { return false; }
+    return url.protocol === 'https:' && !url.port && !url.username && !url.password && value.length <= 2000 &&
+        KIE_UPLOAD_HOSTS.some(h => url.hostname === h || url.hostname.endsWith('.' + h));
+}
+
+module.exports = { seedanceMiniInput, isReferenceImage };

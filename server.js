@@ -317,6 +317,7 @@ app.use('/api/video/create', ensurePaidAccess, express.json({ limit: '32mb' }));
 app.use('/api/image-to-prompt', express.json({ limit: '8mb' }));   // 사진 1장(줄여서 보냄)
 app.use('/api/reference-edit-prompt', express.json({ limit: '12mb' }));   // 사진 2장(줄여서 보냄)
 app.use('/api/subject-lock', express.json({ limit: '8mb' }));   // Autopilot 기준 사진 1장
+app.use('/api/generate-image', express.json({ limit: '8mb' }));   // Autopilot 기준 사진 1장(줄여서 보냄)
 app.use('/api', express.json({ limit: '1mb' }));
 app.use('/api/media-archive', archive.router);
 // 🔄 캐시 문제 방지: 빌드 환경에서 파일 수정 시각이 1980년으로 고정돼 브라우저가 옛 파일을 재사용하는 일이 있어
@@ -1264,12 +1265,16 @@ app.post('/api/engineer', ensureAuthenticated, textAiLimiter, generationQuota, a
  * (영상은 /api/video/create · /api/video/status 로 분리)
  */
 // --- Kie.ai Market API: 작업 생성 → 상태 폴링 → 결과 URL 반환 ---
-async function generateWithKie(apiKey, prompt, aspectRatio, onStatus) {
+async function generateWithKie(apiKey, prompt, aspectRatio, onStatus, referenceUrl) {
     const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` };
+    // 기준 사진이 있으면 Nano Banana Edit(사진 속 인물·제품 유지, 장당 약 4크레딧), 없으면 z-image(약 0.8크레딧)
+    const task = referenceUrl
+        ? { model: 'google/nano-banana-edit', input: { prompt, image_urls: [referenceUrl], image_size: aspectRatio, output_format: 'png' } }
+        : { model: 'z-image', input: { prompt, aspect_ratio: aspectRatio } };
     const createRes = await fetch('https://api.kie.ai/api/v1/jobs/createTask', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ model: 'z-image', input: { prompt, aspect_ratio: aspectRatio } })
+        body: JSON.stringify(task)
     });
     const created = await createRes.json();
     if (created.code !== 200 || !created.data?.taskId) {
@@ -1335,10 +1340,15 @@ app.post('/api/generate-image', ensureAuthenticated, strictAiLimiter, generation
         }
         const kieKey = process.env.KIE_API_KEY;
         if (!kieKey) return reply(503, { error: '이미지 생성 키(KIE_API_KEY)가 설정되지 않았습니다.' });
+        const reference = req.body.reference_image;
+        if (reference !== undefined && !isReferenceImage(reference)) return res.status(400).json({ error: '기준 사진 형식이 올바르지 않습니다.' });
         try {
             report('kie', 'submitting');
-            const kieUrl = await generateWithKie(kieKey, String(prompt).slice(0, 1000), kieRatioMap[aspect_ratio] || '1:1', state => report('kie', state));
-            return reply(200, { data: { url: kieUrl, provider: 'kie:z-image',
+            // 기준 사진: 처음엔 data URL로 받아 Kie에 올리고, 받은 주소를 돌려줘서 다음 장면부터는 그 주소를 재사용
+            const referenceUrl = reference ? (reference.startsWith('https://') ? reference : await uploadImageToKie(kieKey, reference)) : null;
+            const kieUrl = await generateWithKie(kieKey, String(prompt).slice(0, referenceUrl ? 4000 : 1000),
+                kieRatioMap[aspect_ratio] || '1:1', state => report('kie', state), referenceUrl);
+            return reply(200, { data: { url: kieUrl, provider: referenceUrl ? 'kie:nano-banana-edit' : 'kie:z-image', referenceUrl,
                 archiveToken: archiveSource(req.user, 'image', kieUrl) } });
         } catch (kieErr) {
             console.warn('[KIE] 이미지 생성 실패:', kieErr.message);
@@ -1360,7 +1370,7 @@ const videoStatusLimiter = rateLimit({
     message: { error: '상태 조회가 너무 잦습니다. 잠시 후 다시 시도해 주세요.' }
 });
 
-const { seedanceMiniInput } = require('./video-models');
+const { seedanceMiniInput, isReferenceImage } = require('./video-models');
 
 async function uploadImageToKie(apiKey, dataOrBase64) {
     const base64Data = dataOrBase64.startsWith('data:') ? dataOrBase64 : `data:image/png;base64,${dataOrBase64}`;

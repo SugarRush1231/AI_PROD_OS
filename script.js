@@ -4419,9 +4419,20 @@ RULES:
     return element;
   },
 
+  // 기준 사진이 있으면 그 사진을 직접 넣어 편집(Nano Banana Edit), 없으면 텍스트로 z-image
+  refEditPrompt(scenePrompt) {
+    const kind = AP.refLock?.kind;
+    const keep = ['person', 'animal'].includes(kind)
+      ? 'Keep the exact same person from the reference image: same face, hairstyle, body and outfit.'
+      : 'Keep the exact same subject from the reference image: same shape, design, colors, materials and markings.';
+    return `${keep} Place it in a new vertical 9:16 photo: ${scenePrompt}`;
+  },
+
   async makeImage(prompt, onStatus) {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const res = await requestStudioImage({ prompt, aspect_ratio: '9:16' }, onStatus);
+      const ref = AP.refImage;
+      const body = ref ? { prompt: AP.refEditPrompt(prompt), aspect_ratio: '9:16', reference_image: AP.refImageUrl || ref } : { prompt, aspect_ratio: '9:16' };
+      const res = await requestStudioImage(body, onStatus);
       if (res.status === 429) {
         onStatus?.('이미지 호출 한도에 도달했습니다. 요청 대기 중…');
         await AP.sleep(20000);
@@ -4429,6 +4440,7 @@ RULES:
       }
       const data = res.data;
       if (!res.ok || !data.data?.url) throw new Error(data.error || '이미지 생성 실패');
+      if (ref && AP.refImage === ref && data.data.referenceUrl) AP.refImageUrl = data.data.referenceUrl;   // 다음 장면은 올린 주소 재사용
       return data.data;
     }
     throw new Error('이미지 요청 한도 초과');
@@ -6040,7 +6052,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     statusBox.hidden = false;
   };
   const clear = () => {
-    seq++; AP.refLock = null; busy = false; btn.disabled = false;
+    seq++; AP.refLock = null; AP.refImage = null; AP.refImageUrl = null; busy = false; btn.disabled = false;
     thumbBox.hidden = true; thumb.removeAttribute('src'); hint.hidden = false; statusBox.hidden = true;
   };
   async function set(file) {
@@ -6051,6 +6063,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     if (!image) { alert('사진을 열 수 없습니다.'); return; }
     const my = ++seq; busy = true; btn.disabled = true;
     AP.refLock = null;
+    AP.refImage = image; AP.refImageUrl = null;   // 장면 이미지는 이 사진을 직접 넣어 만듦
     thumb.src = image; thumbBox.hidden = false; hint.hidden = true;
     paint('busy', '사진 읽는 중… 보통 3~10초');
     try {
@@ -6063,7 +6076,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
       paint('done', `${label} 고정 · ${data.summary || data.description}`);
     } catch (err) {
       if (my !== seq) return;
-      paint('error', `${err.message} 기준 사진 없이도 제작할 수 있어요`);
+      paint('error', `${err.message} 장면 이미지는 이 사진을 넣어 그대로 만들어요`);
     } finally {
       if (my === seq) { busy = false; btn.disabled = false; }
     }

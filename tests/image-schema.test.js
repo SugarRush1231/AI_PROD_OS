@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const catalog = require('../prompt-catalog');
-const { fieldGuide, PARAM_RULES, EXTRA_RULE } = require('../image-schema');
+const { fieldGuide, PARAM_RULES, EXTRA_RULE, TEXT_RULE } = require('../image-schema');
 
 test('photo analysis tells the model what each selfie and shot value means', () => {
     const guide = fieldGuide({
@@ -27,4 +27,10 @@ test('camera-angle meanings come from the catalog labels', () => {
 test('photo analysis asks for leftover visible details in Korean for the extra-instruction field', () => {
     assert.match(EXTRA_RULE, /^extra_ko: Korean/);
     assert.match(EXTRA_RULE, /could NOT express/);
+});
+
+test('photos ignore overlay text but designs copy text and layout into a separate block', () => {
+    assert.match(TEXT_RULE, /PHOTO: ignore text overlays/);
+    assert.match(TEXT_RULE, /exactly "Text & Layout:"/);
+    assert.match(TEXT_RULE, /copy Korean exactly/);
 });

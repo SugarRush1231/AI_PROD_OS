@@ -77,4 +77,15 @@ const EXTRA_RULE = 'extra_ko: Korean, short comma-separated phrases (max 200 cha
     + 'framing and camera height, head tilt and gaze, hand position, notable accessories, outfit details, background specifics. '
     + 'Only what is clearly visible; do not repeat what params already cover; empty string if nothing to add. Example: "위에서 가깝게 내려 찍은 구도, 고개를 살짝 기울임, 뱀 모양 목걸이".';
 
-module.exports = { fieldGuide, PARAM_RULES, EXTRA_RULE, optionMeanings };
+// 사진은 글자를 무시하고, 카드뉴스·포스터·썸네일 같은 디자인은 글자와 배치를 그대로 옮겨 적음.
+// 글자 부분은 'Text & Layout:' 한 덩어리로 따로 둬서, 글자를 다른 도구로 얹을 거면 그 부분만 지우고 쓰게 함
+const TEXT_RULE = [
+    'First decide if the image is a PHOTO (a camera picture, maybe with a small watermark or caption) or a DESIGN (card news, poster, thumbnail, banner, infographic, meme: text is part of the layout).',
+    '- PHOTO: ignore text overlays, watermarks and captions; never mention them.',
+    '- DESIGN: describe the visual (illustration, objects, people, background) normally in the prompt, then end the prompt with a separate block starting on a new line with exactly "Text & Layout:".',
+    '  In that block list every visible text element from top to bottom: the exact wording in its original language and script inside double quotes (copy Korean exactly, mark line breaks with " / "),',
+    '  its position, color, relative size, font feel (e.g. heavy rounded sans-serif) and effects (rounded box behind it, strikethrough, highlighter underline, arrow).',
+    '  Also give the background color and the overall vertical layout and where the illustration sits. Keep this block separate from the visual description so it can be deleted on its own.'
+].join('\n');
+
+module.exports = { fieldGuide, PARAM_RULES, EXTRA_RULE, TEXT_RULE, optionMeanings };

@@ -79,13 +79,23 @@ const EXTRA_RULE = 'extra_ko: Korean, short comma-separated phrases (max 200 cha
 
 // 사진은 글자를 무시하고, 카드뉴스·포스터·썸네일 같은 디자인은 글자와 배치를 그대로 옮겨 적음.
 // 글자 부분은 'Text & Layout:' 한 덩어리로 따로 둬서, 글자를 다른 도구로 얹을 거면 그 부분만 지우고 쓰게 함
+// 말로 '프롬프트 끝에 붙여라'고 하면 분석 AI가 자주 빼먹음 → JSON 칸(kind, text_layout)으로 받고 서버가 붙임
 const TEXT_RULE = [
-    'First decide if the image is a PHOTO (a camera picture, maybe with a small watermark or caption) or a DESIGN (card news, poster, thumbnail, banner, infographic, meme: text is part of the layout).',
-    '- PHOTO: ignore text overlays, watermarks and captions; never mention them.',
-    '- DESIGN: describe the visual (illustration, objects, people, background) normally in the prompt, then end the prompt with a separate block starting on a new line with exactly "Text & Layout:".',
-    '  In that block list every visible text element from top to bottom: the exact wording in its original language and script inside double quotes (copy Korean exactly, mark line breaks with " / "),',
-    '  its position, color, relative size, font feel (e.g. heavy rounded sans-serif) and effects (rounded box behind it, strikethrough, highlighter underline, arrow).',
-    '  Also give the background color and the overall vertical layout and where the illustration sits. Keep this block separate from the visual description so it can be deleted on its own.'
+    'kind: "photo" or "design". "design" = card news, poster, thumbnail, banner, infographic, meme, slide: readable text is part of the layout. "photo" = a camera picture (a small watermark or caption does not make it a design).',
+    'Do not mention any text in "prompt" (describe only the visual there).',
+    'text_layout: REQUIRED string when kind is "design", "" when kind is "photo". English description of every visible text element from top to bottom:',
+    '  the exact wording in its original language and script inside double quotes (copy Korean exactly, mark line breaks with " / "), its position, color, relative size,',
+    '  font feel (e.g. heavy rounded sans-serif) and effects (rounded box behind it, strikethrough, highlighter underline, arrow).',
+    '  Start with the canvas (orientation and background color) and say where the illustration or photo sits between the texts.'
 ].join('\n');
 
-module.exports = { fieldGuide, PARAM_RULES, EXTRA_RULE, TEXT_RULE, optionMeanings };
+/** 디자인이면 글자·배치 덩어리를 프롬프트에 붙임 (설계서는 '# Negative Prompts' 앞에) */
+function withTextLayout(prompt, parsed) {
+    const block = typeof parsed?.text_layout === 'string' ? parsed.text_layout.trim().slice(0, 1500) : '';
+    if (!block || String(parsed.kind).toLowerCase() === 'photo') return prompt;
+    const text = `Text & Layout: ${block.replace(/^Text & Layout:\s*/i, '')}`;
+    const at = prompt.indexOf('# Negative Prompts');
+    return at >= 0 ? `${prompt.slice(0, at).trimEnd()}\n\n${text}\n\n${prompt.slice(at)}` : `${prompt.trimEnd()}\n\n${text}`;
+}
+
+module.exports = { fieldGuide, PARAM_RULES, EXTRA_RULE, TEXT_RULE, withTextLayout, optionMeanings };

@@ -98,4 +98,31 @@ function withTextLayout(prompt, parsed) {
     return at >= 0 ? `${prompt.slice(0, at).trimEnd()}\n\n${text}\n\n${prompt.slice(at)}` : `${prompt.trimEnd()}\n\n${text}`;
 }
 
-module.exports = { fieldGuide, PARAM_RULES, EXTRA_RULE, TEXT_RULE, withTextLayout, optionMeanings };
+// 브라우저·앱 OCR(PaddleOCR)이 읽은 글자 → 분석 AI에게 힌트로. 정답이 아니라 힌트:
+// 취소선·흐린 글자는 놓칠 수 있어서 AI가 그림을 보고 고치고 채우게 함
+function ocrLines(input) {
+    if (!Array.isArray(input)) return [];
+    return input.slice(0, 40).flatMap(l => {
+        const text = typeof l?.text === 'string' ? l.text.replace(/[\u0000-\u001f"]/g, ' ').trim().slice(0, 200) : '';
+        const box = Array.isArray(l?.box) && l.box.length === 4 && l.box.every(v => Number.isFinite(+v) && +v >= 0 && +v <= 1)
+            ? l.box.map(v => Math.round(+v * 100) / 100) : null;
+        return text && box ? [{ text, box }] : [];
+    });
+}
+
+function ocrHint(lines) {
+    if (!lines.length) return 'OCR (an on-device text reader) found no text lines.';
+    return ['OCR (an on-device text reader) found these text lines, top to bottom; box = [left, top, right, bottom] as fractions of the image:',
+        ...lines.map((l, i) => `${i + 1}. "${l.text}" [${l.box.join(', ')}]`),
+        'If kind is "design", use this exact wording in text_layout. OCR can miss faint, decorated or crossed-out text and can make small mistakes:',
+        'fix obvious misreadings by looking at the image and add readable text it missed. If kind is "photo", ignore these lines.'].join('\n');
+}
+
+// 한 장/여러 장(콜라주): 브라우저·앱이 픽셀로 판단한 결과. 분석 AI는 큰 이미지를 조각내 보다가 한 장을 '3분할'로 착각함
+function layoutHint(layout) {
+    if (layout === 'single') return 'Layout check (measured from the pixels): this is ONE single image. Never describe it as a collage, grid, triptych, split screen or several photos, even if you see it in tiles.';
+    if (layout === 'multi') return 'Layout check (measured from the pixels): this image is made of several panels separated by gutters. Say so and describe each panel in order.';
+    return '';
+}
+
+module.exports = { fieldGuide, PARAM_RULES, EXTRA_RULE, TEXT_RULE, withTextLayout, ocrLines, ocrHint, layoutHint, optionMeanings };

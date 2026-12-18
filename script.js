@@ -5212,6 +5212,30 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   });
   const flash = (el) => { const g = el && (el.closest('.param-group') || el); if (!g) return; g.classList.remove('i2p-changed'); void g.offsetWidth; g.classList.add('i2p-changed'); setTimeout(() => g.classList.remove('i2p-changed'), 2600); };
 
+  // 사진 속 글자 읽기 (PaddleOCR 한국어, 브라우저에서 무료). 모델은 처음 한 번만 받음(약 16MB)
+  let ocrModels = null;
+  async function readImageText(file) {
+    if (!window.ort || !window.OcrCore) return [];
+    ocrModels ||= Promise.all([
+      window.ort.InferenceSession.create('/assets/models/ocr-det.onnx', { executionProviders: ['wasm'] }),
+      window.ort.InferenceSession.create('/assets/models/ocr-kor-rec.onnx', { executionProviders: ['wasm'] }),
+      fetch('/assets/models/ocr-kor-dict.txt').then(r => { if (!r.ok) throw new Error('dict'); return r.text(); }).then(window.OcrCore.loadChars)
+    ]).catch(err => { ocrModels = null; throw err; });
+    const [det, rec, chars] = await ocrModels;
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));   // 글자가 뭉개지지 않을 만큼만 줄임
+    const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+    const c = new OffscreenCanvas(w, h), g = c.getContext('2d');
+    g.drawImage(bmp, 0, 0, w, h); bmp.close?.();
+    const rgba = g.getImageData(0, 0, w, h).data;
+    const run = async (kind, data, dims) => {
+      const s = kind === 'det' ? det : rec;
+      const out = (await s.run({ [s.inputNames[0]]: new window.ort.Tensor('float32', data, dims) }))[s.outputNames[0]];
+      return { data: out.data, dims: out.dims };
+    };
+    return window.OcrCore.readText(rgba, w, h, run, chars);
+  }
+
   async function run(file) {
     if (busy || !file) return;
     lastFile = file;
@@ -5227,11 +5251,21 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     const mode = modeSel ? modeSel.value : 'zimage';
     setLabLayer(0, 'run', '사진 분석 준비…');
     try {
-      setLabLayer(0, 'done', '완료');
+      // 글자 읽기는 힌트용: 실패해도 분석은 계속
+      setLabLayer(0, 'run', '사진 속 글자 읽는 중…');
+      const ocr = await readImageText(file).catch(err => { console.warn('[OCR]', err); return []; });
+      // 한 장인지 여러 장 이어 붙인 건지 픽셀로 판단 → 분석 AI가 한 장을 '3분할 콜라주'로 착각하지 않게
+      let layout = '';
+      try {
+        const im = new Image(); im.src = image; await im.decode();
+        // 구분선이 없으면 확실히 한 장. 있으면 콜라주일 수도, 카드뉴스의 빈 줄일 수도 있어서 AI에게 맡김
+        if (window.imageHasGutter && !window.imageHasGutter(im)) layout = 'single';
+      } catch (e) { layout = ''; }
+      setLabLayer(0, 'done', ocr.length ? `글자 ${ocr.length}줄` : '완료');
       setLabLayer(1, 'run', '비전 모델 요청 중…');
       const res = await apiFetch('/api/image-to-prompt', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image, mode, schema: collectSchema() })
+        body: JSON.stringify({ image, mode, schema: collectSchema(), ocr, layout })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || '이미지 분석에 실패했습니다.');
@@ -5280,6 +5314,8 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
         }
       }
 
+      // 사진/디자인 판단 결과를 보여 줌 (틀렸으면 바로 알 수 있게)
+      if (data.kind) changes.unshift({ k: '인식', v: data.kind === 'design' ? `디자인 · 글자 ${data.ocrLines || 0}줄 읽음` : '사진' });
       // 01 한 줄 요약, 06 프롬프트
       if (data.intent && UI.intentInput) UI.intentInput.value = data.intent;
       // 드롭다운에 없는 특징 → 추가 지시 칸 (서버가 custom을 보낼 때만)
@@ -5326,6 +5362,7 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
   let refAspect = '', refLayout = '', baseAspect = '';
   const nearestAspect = (r) => r ? ['1:1', '4:5', '3:4', '2:3', '9:16', '5:4', '4:3', '3:2', '16:9'].map(t => [t, t.split(':').reduce((a, b) => a / b)]).sort((x, y) => Math.abs(x[1] - r) - Math.abs(y[1] - r))[0][0] : '';
   // 분할·콜라주 사진은 칸 사이에 '한 색으로 곧게 뻗은 얇은 띠'가 있다. 그 띠가 가운데 영역에 있으면 여러 장짜리로 본다
+  window.imageHasGutter = (im) => hasGutter(im);   // 사진 → 프롬프트에서도 씀 (한 장/여러 장 판단)
   function hasGutter(im) {
     try {
       const k = 200 / Math.max(im.naturalWidth, im.naturalHeight);

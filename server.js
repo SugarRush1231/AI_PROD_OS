@@ -331,6 +331,7 @@ const renderMainHtml = () => {
         .replace(/src="script\.js"/g, `src="script.js?v=${ASSET_VERSION}"`)
         .replace(/src="prompt-rules\.js"/g, `src="prompt-rules.js?v=${ASSET_VERSION}"`)
         .replace(/src="prompt-catalog\.js"/g, `src="prompt-catalog.js?v=${ASSET_VERSION}"`)
+        .replace(/src="ocr-core\.js"/g, `src="ocr-core.js?v=${ASSET_VERSION}"`)
         .replace(/href="style\.css(\?v=[^"]*)?"/g, `href="style.css?v=${ASSET_VERSION}"`)
         .replace(/src="supertonic\/tts\.js"/g, `src="supertonic/tts.js?v=${ASSET_VERSION}"`)
         .replace(/src="lighting-lab\.js"/g, `src="lighting-lab.js?v=${ASSET_VERSION}"`)
@@ -373,7 +374,7 @@ const staticOptions = {
 for (const dir of ['assets', 'ico', 'img', 'supertonic']) {
     app.use(`/${dir}`, express.static(path.join(__dirname, dir), staticOptions));
 }
-app.get(['/script.js', '/prompt-rules.js', '/prompt-catalog.js', '/lighting-lab.js', '/style.css', '/unslop.css', '/app-view.js', '/app-view.css'], (req, res, next) => {
+app.get(['/script.js', '/ocr-core.js', '/prompt-rules.js', '/prompt-catalog.js', '/lighting-lab.js', '/style.css', '/unslop.css', '/app-view.js', '/app-view.css'], (req, res, next) => {
     // ?v=배포시각 이 붙은 주소는 배포마다 바뀌므로 1년 캐시해도 안전, 버전 없는 주소는 매번 확인
     res.set('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache');
     res.sendFile(path.join(__dirname, path.basename(req.path)), { etag: false, lastModified: false }, error => {
@@ -484,7 +485,7 @@ function addLogServer(msg) {
 // 🖼 이미지 → 프롬프트 (역프롬프트): Groq 비전 모델로 사진을 읽어
 //    ① 지금 고른 출력 형식의 프롬프트 ② 02 파라미터 ③ 03 조명·04 렌즈 값을 JSON으로 돌려준다.
 //    사진은 저장하지 않고 분석에만 쓴다. 실제 인물이 누구인지는 추정하지 않는다.
-const { fieldGuide, PARAM_RULES, EXTRA_RULE, TEXT_RULE, withTextLayout } = require('./image-schema');
+const { fieldGuide, PARAM_RULES, EXTRA_RULE, TEXT_RULE, withTextLayout, ocrLines, ocrHint, layoutHint } = require('./image-schema');
 const promptCatalog = require('./prompt-catalog');
 const VISION_MODELS = ['qwen/qwen3.8-27b', 'meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'];
 const LIGHT_PRESET_IDS = ['natural', 'soft', 'hard', 'direct-flash', 'rim', 'rembrandt', 'butterfly', 'split', 'loop', 'neon', 'golden-hour', 'ambient', 'studio'];
@@ -925,15 +926,18 @@ app.post('/api/image-to-prompt', ensureAuthenticated, textAiLimiter, generationQ
             }
         }
 
+        const ocr = ocrLines(req.body.ocr);   // 폰·브라우저 OCR이 읽은 글자 (없으면 [])
         const formatRule = outMode === 'spec'
             ? 'prompt: four short paragraphs with bold headers exactly "**Identity & Style**", "**Physical Attributes**", "**Pose & Context**", "**Technical Architecture**", then a line "# Negative Prompts" with 3-6 "- " items.'
             : 'prompt: ONE English paragraph (70-140 words) usable directly as a text-to-image prompt: subject, appearance, clothing, pose, setting, composition and camera angle, lighting, color and mood. Concrete visual facts only.';
         const systemPrompt = [
             'You are a reverse prompt engineer. Look at the image and describe it so an image model can recreate a very similar picture.',
             'Rules: describe only what is visible. Never identify or name real people, brands are fine only if clearly printed. Do not guess identity, nationality or exact age; use broad terms like "young adult".',
+            layoutHint(req.body.layout),
             'Return ONLY a JSON object with keys:',
             formatRule,
             TEXT_RULE,
+            ocrHint(ocr),
             'intent_ko: a short Korean one-line summary of the image (max 40 chars), like "창가에 앉은 30대 남성, 오후 햇살".',
             EXTRA_RULE,
             `params: object choosing, for each field, ONE value from its allowed list (omit a field if none fits). Fields: ${JSON.stringify(fieldGuide(fields, promptCatalog))}`,
@@ -1002,6 +1006,7 @@ app.post('/api/image-to-prompt', ensureAuthenticated, textAiLimiter, generationQ
         res.json({
             prompt: withTextLayout(String(parsed.prompt).slice(0, 4000), parsed),   // 디자인이면 글자·배치 덩어리를 붙임
             kind: parsed.kind === 'design' ? 'design' : 'photo',
+            ocrLines: ocr.length,
             intent: typeof parsed.intent_ko === 'string' ? parsed.intent_ko.slice(0, 80) : '',
             custom: typeof parsed.extra_ko === 'string' ? parsed.extra_ko.trim().slice(0, 300) : '',   // 드롭다운으로 못 고른 특징 → 추가 지시 칸
             params, lighting, optics

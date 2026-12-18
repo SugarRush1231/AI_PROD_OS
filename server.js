@@ -332,6 +332,7 @@ const renderMainHtml = () => {
         .replace(/src="prompt-rules\.js"/g, `src="prompt-rules.js?v=${ASSET_VERSION}"`)
         .replace(/src="prompt-catalog\.js"/g, `src="prompt-catalog.js?v=${ASSET_VERSION}"`)
         .replace(/src="ocr-core\.js"/g, `src="ocr-core.js?v=${ASSET_VERSION}"`)
+        .replace(/src="image-normalize\.js"/g, `src="image-normalize.js?v=${ASSET_VERSION}"`)
         .replace(/href="style\.css(\?v=[^"]*)?"/g, `href="style.css?v=${ASSET_VERSION}"`)
         .replace(/src="supertonic\/tts\.js"/g, `src="supertonic/tts.js?v=${ASSET_VERSION}"`)
         .replace(/src="lighting-lab\.js"/g, `src="lighting-lab.js?v=${ASSET_VERSION}"`)
@@ -374,7 +375,7 @@ const staticOptions = {
 for (const dir of ['assets', 'ico', 'img', 'supertonic']) {
     app.use(`/${dir}`, express.static(path.join(__dirname, dir), staticOptions));
 }
-app.get(['/script.js', '/ocr-core.js', '/prompt-rules.js', '/prompt-catalog.js', '/lighting-lab.js', '/style.css', '/unslop.css', '/app-view.js', '/app-view.css'], (req, res, next) => {
+app.get(['/script.js', '/ocr-core.js', '/image-normalize.js', '/prompt-rules.js', '/prompt-catalog.js', '/lighting-lab.js', '/style.css', '/unslop.css', '/app-view.js', '/app-view.css'], (req, res, next) => {
     // ?v=배포시각 이 붙은 주소는 배포마다 바뀌므로 1년 캐시해도 안전, 버전 없는 주소는 매번 확인
     res.set('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache');
     res.sendFile(path.join(__dirname, path.basename(req.path)), { etag: false, lastModified: false }, error => {

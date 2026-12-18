@@ -257,6 +257,7 @@ const UI = {
   paramFace: document.getElementById('param-face'),
   paramOutfit: document.getElementById('param-outfit'),
   paramHumanRef: document.getElementById('param-human-ref'),
+  paramCustom: document.getElementById('param-custom'),   // 추가 지시 (FINAL DIRECTIVES로 들어감)
   paramDogBreed: document.getElementById('param-dog-breed'),
   paramCatBreed: document.getElementById('param-cat-breed'),
   paramAnimalPose: document.getElementById('param-animal-pose'),
@@ -5247,6 +5248,13 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
         flash(sel);
       };
       if (params['param-type'] && setSelect('param-type', params['param-type'])) note('param-type');
+      // 이번 분석이 고르지 않은 항목은 기본값으로 (앞서 고른 값이 남아 섞이지 않게).
+      // 피사체 유형·출력 형식·참고 이미지 일관성은 사용자가 정한 것이라 그대로 둠
+      const keep = ['param-type', 'param-output-mode', 'param-human-ref', 'param-scene-ref'];
+      Object.entries(promptCatalog.fields || {}).forEach(([id, f]) => {
+        if (keep.includes(id) || params[id] !== undefined || document.getElementById(id)?.tagName !== 'SELECT') return;
+        setSelect(id, f.default);
+      });
       let applied = 0;
       Object.entries(params).forEach(([id, v]) => { if (id !== 'param-type' && setSelect(id, v)) { applied++; note(id); } });
 
@@ -5274,6 +5282,11 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
 
       // 01 한 줄 요약, 06 프롬프트
       if (data.intent && UI.intentInput) UI.intentInput.value = data.intent;
+      // 드롭다운에 없는 특징 → 추가 지시 칸 (서버가 custom을 보낼 때만)
+      if (UI.paramCustom && typeof data.custom === 'string') {
+        UI.paramCustom.value = data.custom;
+        if (data.custom) { changes.push({ k: '추가 지시', v: data.custom.length > 40 ? data.custom.slice(0, 40) + '…' : data.custom }); flash(UI.paramCustom); }
+      }
       if (UI.optimizedOutput) { stopLoadingAnimation(UI.optimizedOutput); UI.optimizedOutput.innerText = data.prompt; }
       if (typeof renderLabParamSummary === 'function') renderLabParamSummary();
       if (window.LightingLab) window.LightingLab.markGenerated();

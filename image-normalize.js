@@ -12,6 +12,23 @@
   const isHeic = f => HEIC.test(f.type) || HEIC_EXT.test(f.name);
   const needs = f => f && !KEEP.test(f.type) && (isHeic(f) || /^image\//.test(f.type) || OTHER_EXT.test(f.name));
 
+  // 이름(확장자)이 아니라 파일 안의 실제 형식을 봄: 인스타그램 등에서 받은 '.heic'가 실제로는 JPG·AVIF인 경우가 많음
+  async function sniff(file) {
+    const b = new Uint8Array(await file.slice(0, 32).arrayBuffer());
+    const ascii = (from, to) => String.fromCharCode(...b.slice(from, to));
+    if (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return 'image/jpeg';
+    if (b[0] === 0x89 && ascii(1, 4) === 'PNG') return 'image/png';
+    if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
+    if (ascii(0, 3) === 'GIF') return 'image/gif';
+    if (ascii(0, 2) === 'BM') return 'image/bmp';
+    if (ascii(4, 8) === 'ftyp') {
+      const brands = ascii(8, 32);   // 대표 브랜드 + 호환 브랜드
+      if (/avi[fs]/.test(brands)) return 'image/avif';
+      if (/hei[cxms]|hev[cxms]|mif1|msf1/.test(brands)) return 'image/heic';
+    }
+    return file.type || '';
+  }
+
   // heic-to의 CSP용 빌드: eval을 안 써서 사이트 보안 설정(unsafe-eval 금지)에서도 돎
   const HEIC_LIB = 'https://cdn.jsdelivr.net/npm/heic-to@1.6.7/dist/csp/heic-to.js';
   function loadHeic() {
@@ -25,7 +42,12 @@
   const jpgName = name => (name || 'photo').replace(/\.[^.]+$/, '') + '.jpg';
 
   async function toJpeg(file) {
-    if (isHeic(file)) {
+    const real = await sniff(file);
+    if (KEEP.test(real)) {   // 이름만 다르고 안은 JPG·PNG·WEBP·GIF: 바꿀 필요 없이 형식 이름만 바로잡음
+      const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' }[real];
+      return new File([file], (file.name || 'photo').replace(/\.[^.]+$/, '') + ext, { type: real, lastModified: file.lastModified });
+    }
+    if (real === 'image/heic') {
       const heicTo = await loadHeic();
       const blob = await heicTo({ blob: file, type: 'image/jpeg', quality: 0.92 });   // 여러 장 묶음(라이브 포토 등)은 대표 사진
       return new File([blob], jpgName(file.name), { type: 'image/jpeg', lastModified: file.lastModified });
@@ -44,9 +66,12 @@
     const dt = new DataTransfer(), failed = [];
     for (const f of list) {
       if (!needs(f)) { dt.items.add(f); continue; }
-      try { dt.items.add(await toJpeg(f)); } catch (err) { console.warn('[IMG_NORMALIZE]', f.name, err); failed.push(f.name); }
+      try { dt.items.add(await toJpeg(f)); } catch (err) {
+        console.warn('[IMG_NORMALIZE]', f.name, err);
+        failed.push(`${f.name} (${await sniff(f).catch(() => '?') || '알 수 없는 형식'}: ${String(err?.message || err).slice(0, 80)})`);
+      }
     }
-    if (failed.length) alert(`${failed.join(', ')} 사진을 열지 못했어요. JPG·PNG로 바꿔서 다시 넣어 주세요.`);
+    if (failed.length) alert(`사진을 열지 못했어요. JPG·PNG로 바꿔서 다시 넣어 주세요.\n${failed.join('\n')}`);
     return dt;
   }
 

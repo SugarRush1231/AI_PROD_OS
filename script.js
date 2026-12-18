@@ -5152,6 +5152,25 @@ if (UI.engineerBtn) UI.engineerBtn.addEventListener('click', renderLabParamSumma
     input.files = dt.files;                  // '이미지 추가' 버튼으로 고른 것과 똑같이 처리
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
+
+  // ── 캡처 붙여넣기 (Win+Shift+S → 카드 안을 한 번 누르고 Ctrl+V) ──
+  // 마지막으로 누른 카드(와 누른 자리)를 기억했다가, 클립보드에 사진이 있으면 그 자리에 끌어다 놓은 것처럼 보냄.
+  // 글자만 복사한 경우는 평소처럼 글자가 붙음.
+  let pasteAt = null;
+  document.addEventListener('pointerdown', (e) => { pasteAt = zoneOf(e.target) ? e.target : null; }, true);
+  document.addEventListener('paste', (e) => {
+    const cd = e.clipboardData;
+    const files = Array.from((cd && cd.files) || []).filter(f => /^image\//.test(f.type));
+    if (!files.length || !pasteAt || !pasteAt.isConnected) return;
+    const zone = zoneOf(pasteAt);
+    if (!zone) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const dt = new DataTransfer();
+    files.forEach((f, i) => dt.items.add(new File([f], f.name && f.name !== 'image.png' ? f.name : `capture-${Date.now()}${i ? '-' + i : ''}.png`, { type: f.type })));
+    light(zone); setTimeout(() => light(null), 700);
+    pasteAt.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }, true);
 })();
 
 

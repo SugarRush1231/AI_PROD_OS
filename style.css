@@ -2875,6 +2875,8 @@ footer a { display: inline-flex; align-items: center; min-height: 24px; }
 .reference-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px; border: 1px solid var(--border-strong); border-radius: 999px; }
 .reference-chip button { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--fg); cursor: pointer; padding: 2px; }
 .reference-chip img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+.reference-chip .ref-view { cursor: zoom-in; }
+.reference-chip .ref-view img { width: 28px; height: 28px; }
 .reference-editor { width: 100%; height: 180px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reference-editor[hidden] { display: none; }
 .reference-editor:empty::before { content: attr(data-placeholder); color: var(--fg-muted); pointer-events: none; }

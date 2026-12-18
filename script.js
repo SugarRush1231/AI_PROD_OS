@@ -3030,13 +3030,21 @@ function renderSeedreamRefs(active) {
   spicyReferenceImages.forEach(({ src }, index) => {
     const chip = document.createElement('span');
     chip.className = 'reference-chip';
-    const insert = document.createElement('button');
-    insert.type = 'button';
-    insert.title = '프롬프트에 참고 이미지 삽입';
+    // 작은 사진을 누르면 크게 보기, '@image N' 글자를 누르면 프롬프트에 넣기
+    const view = document.createElement('button');
+    view.type = 'button';
+    view.className = 'ref-view';
+    view.title = '크게 보기';
+    view.setAttribute('aria-label', `참고 이미지 ${index + 1} 크게 보기`);
     const img = document.createElement('img');
     img.src = src;
     img.alt = '';
-    insert.append(img, `@image ${index + 1}`);
+    view.append(img);
+    view.addEventListener('click', () => openImageViewer(src));
+    const insert = document.createElement('button');
+    insert.type = 'button';
+    insert.title = '프롬프트에 참고 이미지 삽입';
+    insert.append(`@image ${index + 1}`);
     insert.addEventListener('click', () => seedreamEditor.insertReference(index));
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -3047,7 +3055,7 @@ function renderSeedreamRefs(active) {
       seedreamEditor.remap(spicyReferenceImages.map(ref => ref.src));
       renderSeedreamRefs(true);
     });
-    chip.append(insert, remove);
+    chip.append(view, insert, remove);
     chips.append(chip);
   });
 }

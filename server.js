@@ -484,6 +484,8 @@ function addLogServer(msg) {
 // 🖼 이미지 → 프롬프트 (역프롬프트): Groq 비전 모델로 사진을 읽어
 //    ① 지금 고른 출력 형식의 프롬프트 ② 02 파라미터 ③ 03 조명·04 렌즈 값을 JSON으로 돌려준다.
 //    사진은 저장하지 않고 분석에만 쓴다. 실제 인물이 누구인지는 추정하지 않는다.
+const { fieldGuide, PARAM_RULES, EXTRA_RULE } = require('./image-schema');
+const promptCatalog = require('./prompt-catalog');
 const VISION_MODELS = ['qwen/qwen3.8-27b', 'meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'];
 const LIGHT_PRESET_IDS = ['natural', 'soft', 'hard', 'direct-flash', 'rim', 'rembrandt', 'butterfly', 'split', 'loop', 'neon', 'golden-hour', 'ambient', 'studio'];
 // 🎯 요소 가져오기: 기준 사진(지킬 사진)은 그대로, 참고 사진에서 고른 요소만 가져오는 '편집 프롬프트'.
@@ -932,7 +934,9 @@ app.post('/api/image-to-prompt', ensureAuthenticated, textAiLimiter, generationQ
             'Return ONLY a JSON object with keys:',
             formatRule,
             'intent_ko: a short Korean one-line summary of the image (max 40 chars), like "창가에 앉은 30대 남성, 오후 햇살".',
-            `params: object choosing, for each field, ONE value from its allowed list (omit a field if none fits). Fields: ${JSON.stringify(fields)}`,
+            EXTRA_RULE,
+            `params: object choosing, for each field, ONE value from its allowed list (omit a field if none fits). Fields: ${JSON.stringify(fieldGuide(fields, promptCatalog))}`,
+            PARAM_RULES,
             `lighting: {preset: one of ${JSON.stringify(LIGHT_PRESET_IDS)}, azimuth: 0-359 (0=light from camera side/front, 90=frame right, 180=behind subject, 270=frame left), elevation: -90..90, intensity: 0-100, colorTemperatureK: 2000-10000 or "auto"}`,
             'optics: {cameraType: one of ["smartphone","ccd-compact","dslr","mirrorless","cinema","film-35mm","medium-format"], focal: one of ["14","24","28","35","50","85","105","135","200"] (full-frame equivalent), aperture: one of ["1.2","1.4","1.8","2","2.8","4","5.6","8","11","16"]}',
         ].join('\n');
@@ -997,6 +1001,7 @@ app.post('/api/image-to-prompt', ensureAuthenticated, textAiLimiter, generationQ
         res.json({
             prompt: String(parsed.prompt).slice(0, 4000),
             intent: typeof parsed.intent_ko === 'string' ? parsed.intent_ko.slice(0, 80) : '',
+            custom: typeof parsed.extra_ko === 'string' ? parsed.extra_ko.trim().slice(0, 300) : '',   // 드롭다운으로 못 고른 특징 → 추가 지시 칸
             params, lighting, optics
         });
     } catch (err) {

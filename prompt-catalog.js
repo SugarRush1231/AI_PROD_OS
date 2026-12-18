@@ -636,7 +636,7 @@
     return [...new Set(colors)];
   }
 
-  const catalog = { mount, describe, paletteColors, palettePosition, wheelColor };
+  const catalog = { fields, mount, describe, paletteColors, palettePosition, wheelColor };
   if (typeof module !== 'undefined' && module.exports) module.exports = catalog;
   else globalThis.PromptCatalog = catalog;
 })();

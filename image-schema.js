@@ -1,0 +1,80 @@
+// 사진 → 프롬프트(/api/image-to-prompt): 분석 AI에게 선택지 '이름'만 주면 뜻을 오해함
+// (예: 'selfie'는 우리 규칙에서 '거울 셀카, 폰이 보임'인데 팔 뻗은 셀카에도 골라 버림).
+// 헷갈리기 쉬운 항목은 값마다 뜻을 붙이고, 판단 규칙을 같이 보낸다.
+
+// 직접 적은 영어 뜻 (카탈로그 설명보다 우선): 사진에서 무엇을 보고 고를지 기준이 되는 문장
+const MEANINGS = {
+    'param-pov': {
+        standard: 'ordinary photo taken by someone else from a normal distance; no selfie cues',
+        selfie: 'MIRROR selfie: a phone or camera IS VISIBLE in the picture, usually reflected in a mirror',
+        'arm-extended': 'front-camera selfie at arm\'s length: the phone is NOT visible, the arm reaches toward the lens or out of frame, very close framing, often slightly from above',
+        candid: 'someone else snapped the subject casually, unposed',
+        pov: 'first-person view through the photographer\'s own eyes (their hands may appear)',
+        paparazzi: 'long-lens shot from far away, compressed background',
+        'security-cam': 'CCTV-style high corner view',
+        'vlog-cam': 'vlog self-filming angle, camera slightly above at arm length, phone not visible, subject talking to camera',
+        'through-window': 'shot through window glass with reflections'
+    },
+    'param-human-shot': {
+        'extreme-close-up': 'only part of the face (eyes, lips) fills the frame',
+        'close-up': 'face and maybe neck fill the frame',
+        'medium-close-up': 'head and shoulders down to the upper chest',
+        'bust-shot': 'from the chest/bust up, both shoulders and some torso visible',
+        'waist-shot': 'from the waist up',
+        'knee-shot': 'from the knees up',
+        'full-shot': 'the whole body from head to feet',
+        'long-shot': 'the person is small in a wide scene'
+    }
+};
+
+// 뜻을 붙여 보낼 항목 (나머지는 값 이름이 이미 뜻을 말함: cozy-cafe, golden-retriever 등)
+const DESCRIBED = ['param-pov', 'param-human-shot', 'param-animal-shot', 'param-scene-shot', 'param-pose',
+    'param-human-comp', 'param-human-cam-angle', 'param-animal-cam-angle', 'param-scene-cam-angle'];
+
+// 참고 이미지 필요 항목 등: 사진 분석으로 정하면 안 되는 것
+const SKIP = ['param-human-ref', 'param-scene-ref', 'param-output-mode', 'param-palette'];
+
+function optionMeanings(catalog, id) {
+    const map = {};
+    const field = catalog.fields?.[id];
+    if (!field) return map;
+    const walk = items => items.forEach(item => {
+        if (!Array.isArray(item)) return walk(item.options);
+        const [value, label, description] = item;
+        // 카탈로그 라벨은 '한글 (English)' 꼴 → 괄호 안 영어가 있으면 그것을 씀
+        const english = /\(([^)]*[A-Za-z][^)]*)\)\s*$/.exec(label)?.[1];
+        map[value] = description || english || label;
+    });
+    walk(field.options);
+    return { ...map, ...(MEANINGS[id] || {}) };
+}
+
+/** 브라우저·앱이 보낸 {id: [값…]}에 뜻을 붙여 분석 AI에게 줄 안내로 만듦 */
+function fieldGuide(fields, catalog) {
+    const guide = {};
+    for (const [id, values] of Object.entries(fields)) {
+        if (SKIP.includes(id)) continue;
+        if (!DESCRIBED.includes(id)) { guide[id] = values; continue; }
+        const meanings = optionMeanings(catalog, id);
+        guide[id] = Object.fromEntries(values.map(v => [v, meanings[v] || v]));
+    }
+    return guide;
+}
+
+const PARAM_RULES = [
+    'How to choose params (decide from what is actually visible, not from what is typical):',
+    '- If a field\'s allowed values are given as an object, the keys are the values and the texts are their meanings. Return the key.',
+    '- param-pov: choose "selfie" ONLY if a phone, camera or mirror reflection is visible. A close selfie where no phone is visible is "arm-extended". If there are no selfie cues at all, use "standard" or "candid".',
+    '- Shot size: judge by how much of the body is inside the frame.',
+    '- Camera angle: if the camera looks down at the subject (forehead closer, chin smaller), choose "high-angle"; looking up is "low-angle"; omit if level.',
+    '- Background: choose a background value only if it clearly matches the visible place; do not pick a seamless studio backdrop for an ordinary room or wall. Omit if unsure.',
+    '- Omit any field you are not confident about rather than guessing.',
+    '- The prompt text must agree with the chosen params (e.g. never mention a phone when it is not visible).'
+].join('\n');
+
+// 드롭다운으로 못 고른 특징은 따로 받아 '추가 지시' 칸에 넣음 (사진과 다르게 나오지 않게)
+const EXTRA_RULE = 'extra_ko: Korean, short comma-separated phrases (max 200 chars) for visible features that the chosen params could NOT express: '
+    + 'framing and camera height, head tilt and gaze, hand position, notable accessories, outfit details, background specifics. '
+    + 'Only what is clearly visible; do not repeat what params already cover; empty string if nothing to add. Example: "위에서 가깝게 내려 찍은 구도, 고개를 살짝 기울임, 뱀 모양 목걸이".';
+
+module.exports = { fieldGuide, PARAM_RULES, EXTRA_RULE, optionMeanings };

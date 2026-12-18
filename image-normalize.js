@@ -1,6 +1,6 @@
 // 사진 형식 맞추기: 아이폰 HEIC·HEIF, AVIF·BMP·TIFF 같은 사진을 넣으면 JPG로 바꿔서 원래 처리로 넘김.
 // 파일 선택 칸과 끌어다 놓기 모두 여기서 먼저 받아 바꾼 뒤 같은 이벤트를 다시 보내므로, 각 기능 코드는 그대로 둠.
-// HEIC는 PC 브라우저가 직접 못 열어서 변환기(heic2any, 약 1.3MB)를 처음 한 번만 받음.
+// HEIC는 PC 브라우저가 직접 못 열어서 변환기(heic-to, 약 3MB)를 처음 한 번만 받음.
 (() => {
   'use strict';
   const KEEP = /^image\/(jpeg|png|webp|gif)$/;                 // 그대로 써도 되는 형식
@@ -12,13 +12,12 @@
   const isHeic = f => HEIC.test(f.type) || HEIC_EXT.test(f.name);
   const needs = f => f && !KEEP.test(f.type) && (isHeic(f) || /^image\//.test(f.type) || OTHER_EXT.test(f.name));
 
+  // heic-to의 CSP용 빌드: eval을 안 써서 사이트 보안 설정(unsafe-eval 금지)에서도 돎
+  const HEIC_LIB = 'https://cdn.jsdelivr.net/npm/heic-to@1.6.7/dist/csp/heic-to.js';
   function loadHeic() {
-    heicLib ||= new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js';
-      s.onload = () => window.heic2any ? resolve(window.heic2any) : reject(new Error('HEIC 변환기를 불러오지 못했어요'));
-      s.onerror = () => reject(new Error('HEIC 변환기를 불러오지 못했어요'));
-      document.head.appendChild(s);
+    heicLib ||= import(HEIC_LIB).then(m => {
+      if (typeof m.heicTo !== 'function') throw new Error('HEIC 변환기를 불러오지 못했어요');
+      return m.heicTo;
     }).catch(err => { heicLib = null; throw err; });
     return heicLib;
   }
@@ -27,9 +26,8 @@
 
   async function toJpeg(file) {
     if (isHeic(file)) {
-      const heic2any = await loadHeic();
-      const out = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.92 });
-      const blob = Array.isArray(out) ? out[0] : out;    // 여러 장 묶음(라이브 포토 등)은 첫 장
+      const heicTo = await loadHeic();
+      const blob = await heicTo({ blob: file, type: 'image/jpeg', quality: 0.92 });   // 여러 장 묶음(라이브 포토 등)은 대표 사진
       return new File([blob], jpgName(file.name), { type: 'image/jpeg', lastModified: file.lastModified });
     }
     // AVIF·BMP 등: 브라우저가 열 수 있으면 캔버스로 JPG

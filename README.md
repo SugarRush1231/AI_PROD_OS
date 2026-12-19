@@ -1,7 +1,7 @@
 # AI_PROD_OS
 
 목표 한 줄로 **기획 → 장면 설계 → 이미지 → 영상 → 게시용 메타데이터**까지 만드는 AI 숏폼 제작 워크스페이스.
-라이브: https://ai-prod.live
+라이브: https://ai-prod.live  /  https://inherent-abby-kimbs-b8271ab9.koyeb.app/
 
 ## 주요 기능
 
@@ -41,8 +41,6 @@ Express API (server.js) ── Google OAuth · Rate limit · Helmet CSP
 |---|---|
 | `GROQ_API_KEY` (… `_6`) | 텍스트 생성 · STT |
 | `KIE_API_KEY` | 이미지 · 영상 생성 |
-| `SPICY_API_KEY` | SpicyAPI 서버 전용 키 |
-| `SPICY_OWNER_GOOGLE_ID` | Seedream 5.5 Edit와 미디어 영구 보관을 허용할 단일 Google 계정 ID |
 | `DATABASE_URL` | 필수. 프리셋, 세션, 호출량, 작업 소유권을 저장하는 PostgreSQL |
 | `PG_CA_CERT` | PostgreSQL이 사설 CA를 사용하는 경우 신뢰할 CA 인증서 PEM |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `CALLBACK_URL` | Google 로그인 |
@@ -81,16 +79,6 @@ MEDIA_S3_SECRET_ACCESS_KEY=<R2_SECRET_ACCESS_KEY>
 - `prompt-catalog.js`에서 Lab 선택지의 표시명과 프롬프트 설명을 관리합니다. 저장된 프리셋이 사용하는 옵션 ID는 유지합니다.
 - `prompt-rules.js`에서 피사체·출력 형식별 생성 지침, 포즈와 참조 제약, 조명·렌즈 프리셋을 관리합니다.
 - `lighting-lab.js`는 설정 검증과 직렬화를 담당하며, 생성된 프롬프트에 필수 조명·광학 조건이 빠졌으면 보강합니다.
-
-### Seedream 5.5 Edit 활성화
-
-1. 앱에 본인 Google 계정으로 로그인하고 같은 사이트에서 `/api/me`의 `user.id`를 확인합니다.
-2. 서버에 그 값을 `SPICY_OWNER_GOOGLE_ID`로 설정합니다. `SPICY_API_KEY`와 무작위로 생성한 32자 이상의 `SESSION_SECRET`도 필요합니다.
-3. 서버 재시작 후 본인 계정으로 다시 로그인합니다. Image Studio에서 Seedream 5.5 Edit를 선택하고 참고 이미지를 첨부합니다. 첨부 번호를 누르면 프롬프트에 `@image 1`처럼 삽입됩니다. 영상은 `@image1`을 사용합니다.
-
-편집에는 JPEG, PNG, WebP, GIF를 최대 10장, 전체 10 MiB까지 첨부할 수 있습니다. 모델 스키마에 더 낮은 제한이 있으면 그 제한이 우선합니다. Seedream의 기본 화면 비율은 9:16이며, 직접 다른 비율을 선택할 수 있습니다. 결과는 1K, PNG, 배경 자동으로 고정됩니다. **이미지 생성**을 누르면 서버가 모델 스키마를 조회해 최대 5분간 캐시하고, 참고 이미지를 SpicyAPI에 업로드합니다. 예상 비용이 진행 화면에 표시되고 유료 작업이 바로 제출됩니다.
-
-Seedream은 진행 중 요청을 PostgreSQL에 저장합니다. 접수된 작업은 화면으로 돌아오면 기존 작업 ID로 결과 조회를 이어갑니다. 접수 여부가 불명확하거나 직접 조회를 중단한 요청은 생성 버튼으로 확인할 수 있습니다. 접수 여부가 불명확한 상태로 20시간이 지나면 SpicyAPI 콘솔에서 확인해야 합니다.
 
 ### Android 앱 미리보기
 
